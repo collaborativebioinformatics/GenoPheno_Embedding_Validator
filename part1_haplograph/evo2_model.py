@@ -251,6 +251,29 @@ def convert_inference_tensors(net):
     return n
 
 
+def load_evo2(name):
+    """evo2.Evo2(name). Without flash-attn installed, Evo 2 is built with vortex's PyTorch attention
+    (scaled_dot_product_attention), the same computation without the flash-attn build."""
+    import importlib.util
+    try:
+        import evo2.models as evo2_models                     # VERSION-SENSITIVE: evo2 builds StripedHyena(config)
+    except ImportError as e:
+        die(f"could not import evo2 ({e}); install it with: python setup.py --evo2 (see DOCUMENTATION.md)")
+    build = evo2_models.StripedHyena
+    flash = importlib.util.find_spec("flash_attn") is not None
+
+    def no_flash(config):
+        config.use_flash_attn = False
+        return build(config)
+    evo2_models.StripedHyena = build if flash else no_flash
+    try:
+        evo = evo2_models.Evo2(name)
+    finally:
+        evo2_models.StripedHyena = build
+    log(f"  attention: {'flash-attn' if flash else 'PyTorch scaled_dot_product_attention (flash-attn not installed)'}")
+    return evo
+
+
 class Evo2Runner:
     """Loads Evo 2 with the `evo2` package, unfreezes the last train_blocks blocks up to `layer`, and
     runs the model up to `layer` on its own tokens (run_ids) or on replacement input vectors (run_soft)."""
@@ -263,12 +286,8 @@ class Evo2Runner:
         if not torch.cuda.is_available():
             die("Evo 2 (the evo2 package) needs an NVIDIA GPU with CUDA. To check the pipeline on a CPU, "
                 "use --backbone small.")
-        try:
-            from evo2 import Evo2
-        except ImportError as e:
-            die(f"could not import evo2 ({e}); install it with: python setup.py --evo2 (see DOCUMENTATION.md)")
         self.torch = torch
-        self.evo = Evo2(evo2_model)
+        self.evo = load_evo2(evo2_model)
         net = self.net = self.evo.model
         self.dev = net_device(net)
         n_conv = convert_inference_tensors(net)
@@ -313,8 +332,35 @@ class Evo2Runner:
         return soft.to(out.dtype)
 
     def _layer_hook(self, _m, _inp, out):
+        if self.state.get("full"):                            # dna_accuracy: run to the logits
+            return None
         self.state["h"] = out[0] if isinstance(out, tuple) else out
         raise StopForward
+
+    def dna_accuracy(self):
+        """Next-nucleotide top-1 accuracy (teacher forcing, second half of each sequence) of the whole
+        model on the evo2 package's own test sequences: near chance (~0.3) means broken weights or a
+        broken attention backend. Replaces evo2's generation test, which needs flash-attn."""
+        import csv
+        import io
+        import pkgutil
+        torch = self.torch
+        seqs = [r["Sequence"] for r in csv.DictReader(io.StringIO(
+            pkgutil.get_data("evo2.test", "data/prompts.csv").decode()))]     # VERSION-SENSITIVE
+        hits = total = 0
+        self.state["full"] = True
+        try:
+            with torch.no_grad():
+                for s in seqs:
+                    ids = torch.tensor(self.evo.tokenizer.tokenize(s), dtype=torch.int, device=self.dev)[None]
+                    out = self.net(ids)
+                    pred = (out[0] if isinstance(out, tuple) else out)[0, :-1].argmax(-1)
+                    half = len(s) // 2
+                    hits += int((pred[half:] == ids[0, 1:][half:]).sum())
+                    total += len(s) - 1 - half
+        finally:
+            self.state["full"] = False
+        return hits / max(total, 1)
 
     def _forward(self, ids):
         try:

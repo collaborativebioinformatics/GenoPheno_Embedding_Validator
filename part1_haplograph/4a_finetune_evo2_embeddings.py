@@ -76,7 +76,8 @@ def check_embeddings(args, train_id):
 
 def smoke(args):
     """Load the backbone, run one forward / backward on 16 tokens, check that gradients reach the input
-    projection and the trainable blocks, and time one step at --max-len tokens."""
+    projection and the trainable blocks, and time one step at --max-len tokens. With Evo 2, also check
+    that it still predicts DNA (next-nucleotide accuracy on the evo2 package's test sequences)."""
     import torch
     rnr = make_runner(args, args.train_blocks)
     proj = torch.nn.Linear(16, rnr.hidden_in).to(rnr.dev)
@@ -98,6 +99,11 @@ def smoke(args):
             if rnr.trainable and all(p.grad is None for _, p in rnr.trainable):
                 die("smoke: no gradient reached the trainable backbone blocks")
     report["seconds_per_step_at_max_len"] = report.pop("step_seconds")
+    if hasattr(rnr, "dna_accuracy"):
+        report["dna_next_base_accuracy"] = acc = round(rnr.dna_accuracy(), 3)
+        if args.init == "pretrained" and acc < 0.4:
+            die(f"smoke: Evo 2 predicts the next nucleotide of its own test sequences with accuracy {acc} (chance "
+                "~0.3): the weights or the attention backend are broken")
     log("smoke: " + json.dumps({"max_len": args.max_len, **report}))
     return report
 

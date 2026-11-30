@@ -238,3 +238,32 @@ def test_backbone_fingerprint_follows_weights_and_ignores_extra_state():
     with torch.no_grad():
         a.weight[0, 0] += 1
     assert backbone_fingerprint(a) != f
+
+
+def test_evo2_is_built_without_flash_attn_when_it_is_not_installed(monkeypatch):
+    """load_evo2 turns use_flash_attn off in the config evo2 passes to StripedHyena (vortex then uses
+    PyTorch's scaled_dot_product_attention), and restores evo2's own builder afterwards."""
+    import importlib.util
+    import sys
+    import types
+    import evo2_model
+    built = {}
+
+    def striped_hyena(config):
+        built["flash"] = config.use_flash_attn
+        return "net"
+
+    class Evo2:
+        def __init__(self, name):
+            self.model = models.StripedHyena(types.SimpleNamespace(use_flash_attn=True))
+
+    models = types.ModuleType("evo2.models")
+    models.StripedHyena, models.Evo2 = striped_hyena, Evo2
+    pkg = types.ModuleType("evo2")
+    pkg.models = models
+    monkeypatch.setitem(sys.modules, "evo2", pkg)
+    monkeypatch.setitem(sys.modules, "evo2.models", models)
+    find = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None if n == "flash_attn" else find(n, *a))
+    assert evo2_model.load_evo2("evo2_7b_base").model == "net" and built["flash"] is False
+    assert models.StripedHyena is striped_hyena

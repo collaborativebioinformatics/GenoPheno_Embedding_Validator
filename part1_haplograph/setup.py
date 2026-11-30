@@ -5,20 +5,22 @@ Two modes:
   CPU core (any OS): numpy, pandas, scipy, torch, xgboost from requirements.txt, into the current
       Python or a new venv. Enough for every step with --backbone small and for every --test.
   Evo 2 on a GPU (--evo2; Linux, NVIDIA GPU with compute capability >= 8.0, driver for CUDA 12.8):
-      CUDA 12.8 toolkit (Ubuntu, apt + sudo), CUDA_HOME in ~/.bashrc, a venv with torch 2.7.1 (cu128),
-      flash-attn 2.8.0.post2 (compiled from source on Blackwell), the evo2 package (light install,
-      no Transformer Engine, from git at --evo2-ref), requirements.txt, then Evo 2's generation test.
+      a venv with torch 2.7.1 (CUDA 12.8 wheels, which bring their own CUDA runtime), the evo2 package
+      (light install from git at --evo2-ref: 7B models in bf16, no Transformer Engine) and
+      requirements.txt, then a check on the GPU (step 4a --smoke: loads Evo 2 7B, about 15 GB of
+      weights, runs a forward / backward pass and checks that Evo 2 still predicts DNA). Nothing is
+      compiled: Evo 2 runs with PyTorch's scaled_dot_product_attention instead of flash-attn.
 
-Each step prints one line; the output of a failing command is shown with a hint (--verbose shows
-all output). Settings can also be given as environment variables:
-PYTHON and VENV (both modes), EVO2_SRC, EVO2_REF, MAX_JOBS, SKIP_CUDA_TOOLKIT=1, SKIP_EVO2_TEST=1.
+Each step prints one line. Everything, including the full output of every command, is written to
+<log-dir>/log-setup; a failing command also shows its last lines and a hint on screen. Settings can
+also be given as environment variables: PYTHON and VENV (both modes), EVO2_SRC, EVO2_REF,
+SKIP_EVO2_TEST=1.
 
 USAGE
   python setup.py                                # CPU core into the current Python
   python setup.py --venv ~/haplograph-env        # CPU core into a new venv
-  python setup.py --evo2                         # Evo 2 on a GPU, venv ~/evo2-env, GPU auto-detected
-  python setup.py --evo2 --gpu rtx               # force RTX PRO 6000 Blackwell (sm_120); l40s = sm_89
-  python setup.py --evo2 --evo2-ref v0.3.0 --skip-evo2-test
+  python setup.py --evo2                         # Evo 2 on a GPU, venv ~/evo2-env (about 10 min + weights)
+  python setup.py --evo2 --evo2-ref v0.5.0 --skip-evo2-test
   python setup.py --dry-run [--evo2]             # print the commands without running them
 RAPIDS and BioNeMo need their own environments: see DOCUMENTATION.md section 10.
 """
@@ -31,31 +33,36 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CUDA_HOME = "/usr/local/cuda-12.8"
 TORCH = ["torch==2.7.1", "--index-url", "https://download.pytorch.org/whl/cu128"]
-FLASH_ATTN = "flash-attn==2.8.0.post2"
 EVO2_GIT = "https://github.com/arcinstitute/evo2"
-BUILD_TOOLS = ["pip", "setuptools", "wheel", "ninja", "packaging", "psutil"]
 CORE = ["numpy", "pandas", "scipy", "torch", "xgboost"]
+LOG = {"file": None}                                      # <log-dir>/log-setup, opened by main()
 
 
 class SetupError(Exception):
     pass
 
 
-def log(msg):
-    print(f"[setup] {msg}", flush=True)
+def log(msg, screen=True):
+    if screen:
+        print(f"[setup] {msg}", flush=True)
+    if LOG["file"]:
+        LOG["file"].write(f"[setup {time.strftime('%H:%M:%S')}] {msg}\n")
+        LOG["file"].flush()
 
 
 def run(cmd, what, args, hint="", env=None, probe=False):
-    """Run a command quietly (--verbose streams its output); on failure show its last output lines
-    and a hint. A probe only reads the system, so it also runs with --dry-run."""
+    """Run a command quietly (--verbose streams its output, the log file always gets it); on failure
+    show its last output lines and a hint. A probe only reads the system, so it also runs with --dry-run."""
     log(f"{what} ...")
+    line = "$ " + " ".join(shlex.quote(str(c)) for c in cmd)
+    log(line, screen=False)
     if args.dry_run and not probe:
-        print("        $ " + " ".join(shlex.quote(str(c)) for c in cmd))
+        print("        " + line)
         return ""
     try:
         p = subprocess.Popen([str(c) for c in cmd], env={**os.environ, **(env or {})}, text=True,
@@ -63,11 +70,13 @@ def run(cmd, what, args, hint="", env=None, probe=False):
     except FileNotFoundError:
         raise SetupError(f"{what}: command not found: {cmd[0]}" + (f"\n  hint: {hint}" if hint else ""))
     out, tail = [], collections.deque(maxlen=25)
-    for line in p.stdout:
-        out.append(line)
-        tail.append(line.rstrip())
+    for text in p.stdout:
+        out.append(text)
+        tail.append(text.rstrip())
         if args.verbose:
-            print(line, end="", flush=True)
+            print(text, end="", flush=True)
+        if LOG["file"]:
+            LOG["file"].write(text)
     if p.wait():
         text = "".join(out)
         if "externally-managed-environment" in text:
@@ -75,7 +84,7 @@ def run(cmd, what, args, hint="", env=None, probe=False):
         raise SetupError(f"{what} failed (exit code {p.returncode}): {' '.join(map(str, cmd[:6]))} ...\n"
                          + ("" if args.verbose or not tail else
                             "--- last output ---\n" + "\n".join(tail) + "\n-------------------\n")
-                         + (f"  hint: {hint}" if hint else "  rerun with --verbose for the full output"))
+                         + (f"  hint: {hint}" if hint else "  the full output is in the log file"))
     return "".join(out)
 
 
@@ -121,7 +130,7 @@ def verify(py, modules, args):
     if failed:
         hint = ("xgboost needs the OpenMP runtime on macOS: brew install libomp"
                 if any(line.startswith("xgboost") for line in failed) and sys.platform == "darwin" else
-                "rerun with --verbose and check the messages above")
+                "check the messages above and the log file")
         raise SetupError(f"{len(failed)} package(s) installed but cannot be imported\n  hint: {hint}")
 
 
@@ -136,8 +145,8 @@ def install_cpu(args):
     return py
 
 
-def gpu_arch(args):
-    """Checks for the Evo 2 install; returns the compute capability to build for, e.g. '12.0'."""
+def check_gpu(args):
+    """Linux, an NVIDIA driver for CUDA >= 12.8 and a GPU with bf16 (compute capability >= 8.0)."""
     if platform.system() != "Linux":
         raise SetupError("Evo 2 needs Linux with an NVIDIA GPU.\n  hint: on this system use `python setup.py` "
                          "(CPU core) and run step 4a with --backbone small")
@@ -152,75 +161,22 @@ def gpu_arch(args):
                          "  hint: update the NVIDIA driver to >= 570")
     cap = run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"], "detecting the GPU", args,
               probe=True)
-    arch = {"auto": (cap.strip().splitlines() or [""])[0].strip(), "rtx": "12.0", "l40s": "8.9"}[args.gpu]
+    arch = (cap.strip().splitlines() or [""])[0].strip()
     if not re.fullmatch(r"\d+\.\d+", arch):
-        raise SetupError(f"nvidia-smi reported compute capability {arch!r}\n  hint: pass --gpu rtx or --gpu l40s")
+        raise SetupError(f"nvidia-smi reported compute capability {arch!r}\n  hint: check that the GPU is visible "
+                         "(nvidia-smi) and that no other process holds it")
     if int(float(arch)) < 8:
-        raise SetupError(f"GPU compute capability {arch} is too old: flash-attn needs 8.0 (Ampere) or newer")
-    log(f"GPU compute capability {arch} (sm_{arch.replace('.', '')})" + (f", CUDA {m[1]} driver" if m else ""))
-    return arch
-
-
-def install_cuda_toolkit(args):
-    """CUDA 12.8 toolkit via apt (Ubuntu), CUDA_HOME in ~/.bashrc; returns the CUDA environment."""
-    nvcc = Path(CUDA_HOME) / "bin" / "nvcc"
-    if args.skip_cuda_toolkit or nvcc.exists():
-        log("CUDA 12.8 toolkit: " + ("skipped (--skip-cuda-toolkit)" if args.skip_cuda_toolkit else f"found {nvcc}"))
-    else:
-        osr = os_release()
-        if osr.get("ID") != "ubuntu":
-            raise SetupError(f"the automatic CUDA toolkit install supports Ubuntu only (this is {osr.get('ID', '?')}"
-                             f"{', like ' + osr['ID_LIKE'] if osr.get('ID_LIKE') else ''})\n  hint: install CUDA 12.8 "
-                             "yourself and rerun with --skip-cuda-toolkit")
-        cpu = {"x86_64": "x86_64", "aarch64": "sbsa"}.get(platform.machine())
-        if not cpu:
-            raise SetupError(f"unsupported CPU architecture {platform.machine()}")
-        repo = f"ubuntu{osr.get('VERSION_ID', '').replace('.', '')}"
-        deb = "/tmp/cuda-keyring_1.1-1_all.deb"
-        url = f"https://developer.download.nvidia.com/compute/cuda/repos/{repo}/{cpu}/cuda-keyring_1.1-1_all.deb"
-        hint = "needs sudo rights and network access to developer.download.nvidia.com"
-        run(["wget", "-q", "-O", deb, url], "downloading the CUDA apt keyring", args, hint=hint)
-        run(["sudo", "dpkg", "-i", deb], "adding the CUDA apt repository", args, hint=hint)
-        run(["sudo", "apt", "update"], "updating apt", args, hint=hint)
-        run(["sudo", "apt", "install", "-y", "cuda-toolkit-12-8", "build-essential"],
-            "installing the CUDA 12.8 toolkit and build-essential (apt)", args, hint=hint)
-    bashrc = Path.home() / ".bashrc"
-    if f"CUDA_HOME={CUDA_HOME}" not in (bashrc.read_text() if bashrc.exists() else ""):
-        log(f"{'would add' if args.dry_run else 'adding'} CUDA_HOME={CUDA_HOME} to {bashrc}")
-        if not args.dry_run:
-            with open(bashrc, "a") as f:
-                f.write(f"export CUDA_HOME={CUDA_HOME}\nexport PATH=$CUDA_HOME/bin:$PATH\n"
-                        "export LD_LIBRARY_PATH=$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}\n")
-    env = {"CUDA_HOME": CUDA_HOME, "PATH": f"{CUDA_HOME}/bin:{os.environ.get('PATH', '')}",
-           "LD_LIBRARY_PATH": f"{CUDA_HOME}/lib64:{os.environ.get('LD_LIBRARY_PATH', '')}"}
-    out = run([f"{CUDA_HOME}/bin/nvcc", "--version"], "checking nvcc", args, env=env,
-              hint=f"the CUDA 12.8 toolkit must be in {CUDA_HOME}")
-    if not args.dry_run and "release 12.8" not in out:
-        raise SetupError(f"{CUDA_HOME}/bin/nvcc is not CUDA 12.8:\n{out.strip()}")
-    return env
-
-
-def os_release(path="/etc/os-release"):
-    try:
-        return dict(re.findall(r'^(\w+)="?([^"\n]*)"?', Path(path).read_text(), re.M))
-    except OSError as e:
-        raise SetupError(f"cannot read {path} ({e})\n  hint: install CUDA 12.8 yourself and rerun with "
-                         "--skip-cuda-toolkit")
+        raise SetupError(f"GPU compute capability {arch} is too old: Evo 2 runs in bf16, which needs 8.0 (Ampere) "
+                         "or newer")
+    log(f"GPU compute capability {arch}" + (f", CUDA {m[1]} driver" if m else ""))
 
 
 def install_evo2(args):
     """Everything Evo 2 needs on a Linux GPU machine, into a venv (default ~/evo2-env)."""
-    arch = gpu_arch(args)
-    env = install_cuda_toolkit(args)
+    check_gpu(args)
     py = make_venv(args.python, args.venv or "~/evo2-env", args)
-    pip(py, ["--upgrade", *BUILD_TOOLS], "build tools (" + ", ".join(BUILD_TOOLS) + ")", args)
+    pip(py, ["--upgrade", "pip", "setuptools", "wheel"], "pip, setuptools, wheel (upgrade)", args)
     pip(py, TORCH[:1], "torch 2.7.1 for CUDA 12.8", args, extra=TORCH[1:])
-    sm12x = int(float(arch)) >= 12              # prebuilt flash-attn wheels often lack sm_120: force a build
-    build = {"FLASH_ATTENTION_FORCE_BUILD": "TRUE", "FLASH_ATTN_CUDA_ARCHS": arch.replace(".", "")} if sm12x else {}
-    pip(py, [FLASH_ATTN], f"{FLASH_ATTN} ({'compiling from source, can take 30+ min' if sm12x else 'wheel or source'})",
-        args, extra=["--no-build-isolation"] + (["--no-binary", "flash-attn"] if sm12x else []),
-        env={**env, "TORCH_CUDA_ARCH_LIST": arch, "MAX_JOBS": str(args.max_jobs), **build},
-        hint="compiling flash-attn needs the CUDA 12.8 toolkit, build-essential and a lot of RAM: lower --max-jobs")
     src = Path(args.evo2_src).expanduser()
     if not (src / ".git").exists():
         run(["git", "clone", "-q", EVO2_GIT, src], f"cloning evo2 into {src}", args, hint="needs git and network access")
@@ -230,16 +186,16 @@ def install_evo2(args):
     ref = f"origin/{args.evo2_ref}" if branch else args.evo2_ref     # a branch: its latest remote state
     run(["git", "-C", src, "checkout", "--quiet", "--detach", ref], f"checking out evo2 {args.evo2_ref}", args,
         hint="--evo2-ref must be a tag, branch or commit of the evo2 repository")
-    pip(py, ["-e", src, TORCH[0]], f"evo2 ({args.evo2_ref}, light install, no Transformer Engine)", args, env=env,
+    pip(py, ["-e", src, TORCH[0]], f"evo2 ({args.evo2_ref}, light install, no Transformer Engine)", args,
         extra=["--extra-index-url", TORCH[2]])                       # keep the CUDA 12.8 torch
     pip(py, ["-r", HERE / "requirements.txt"], "pipeline packages (requirements.txt)", args)
-    verify(py, CORE + ["flash_attn", "evo2"], args)
+    verify(py, CORE + ["triton", "vortex", "evo2"], args)
     if args.skip_evo2_test:
-        log("Evo 2 generation test: skipped")
+        log("Evo 2 check on the GPU: skipped")
     else:
-        run([py, "-m", "evo2.test.test_evo2_generation", "--model_name", "evo2_7b_base"],
-            "Evo 2 generation test (downloads the 7B weights, ~15 GB)", args, env=env,
-            hint="needs ~15 GB of disk for the weights and a GPU with enough memory (80 GB recommended)")
+        run([py, HERE / "4a_finetune_evo2_embeddings.py", "--smoke"],
+            "Evo 2 check on the GPU (step 4a --smoke; downloads the 7B weights, ~15 GB)", args,
+            hint="needs ~15 GB of disk for the weights and enough GPU memory for Evo 2 7B in bf16")
     return py
 
 
@@ -251,29 +207,36 @@ def main(argv=None):
     ap.add_argument("--venv", default=e("VENV"), help="create / use this venv (default: current Python; ~/evo2-env with --evo2)")
     ap.add_argument("--python", default=e("PYTHON"),
                     help="Python that creates the venv (default: python3.12 with --evo2, else this Python)")
-    ap.add_argument("--gpu", choices=["auto", "rtx", "l40s"], default="auto",
-                    help="auto-detect, or force RTX PRO 6000 Blackwell (sm_120) / L40S (sm_89)")
     ap.add_argument("--evo2-src", default=e("EVO2_SRC", "~/evo2-src"), help="where the evo2 repository is cloned")
     ap.add_argument("--evo2-ref", default=e("EVO2_REF", "main"), help="evo2 tag / commit (a release tag is reproducible)")
-    ap.add_argument("--max-jobs", type=int, default=e("MAX_JOBS", "4"), help="parallel flash-attn compile jobs")
-    ap.add_argument("--skip-cuda-toolkit", action="store_true", default=e("SKIP_CUDA_TOOLKIT") == "1")
     ap.add_argument("--skip-evo2-test", action="store_true", default=e("SKIP_EVO2_TEST") == "1",
-                    help="skip the final generation test (it downloads the 7B weights, ~15 GB)")
+                    help="skip the final check on the GPU (it downloads the 7B weights, ~15 GB)")
+    ap.add_argument("--log-dir", default="haplograph/logs", help="log-setup is written here (default haplograph/logs, "
+                                                                 "the logs folder of run_pipeline.py's default --out)")
     ap.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     ap.add_argument("--verbose", action="store_true", help="show the full output of every command")
     args = ap.parse_args(argv)
     args.python = args.python or ("python3.12" if args.evo2 else sys.executable)
+    os.makedirs(args.log_dir, exist_ok=True)
+    path = os.path.join(args.log_dir, "log-setup")
     try:
-        py = install_evo2(args) if args.evo2 else install_cpu(args)
-    except SetupError as err:
-        print(f"[setup] ERROR: {err}", file=sys.stderr)
-        raise SystemExit(1)
-    except KeyboardInterrupt:
-        raise SystemExit("[setup] interrupted")
-    if args.dry_run:
-        return log("dry run: nothing was installed")
-    log("done." + (f" Activate with: source {Path(py).parent}/activate." if py != sys.executable else "")
-        + " Check the pipeline with: python 6_validate_evo2.py --test")
+        with open(path, "w") as LOG["file"]:
+            log(f"log: {path}")
+            log(f"command: {' '.join(map(shlex.quote, sys.argv))}", screen=False)
+            try:
+                py = install_evo2(args) if args.evo2 else install_cpu(args)
+            except SetupError as err:
+                log(f"ERROR: {err}", screen=False)
+                print(f"[setup] ERROR: {err}\n[setup] full log: {path}", file=sys.stderr)
+                raise SystemExit(1)
+            except KeyboardInterrupt:
+                raise SystemExit("[setup] interrupted")
+            if args.dry_run:
+                return log("dry run: nothing was installed")
+            log("done." + (f" Activate with: source {Path(py).parent}/activate." if py != sys.executable else "")
+                + " Check the pipeline with: python run_pipeline.py --test")
+    finally:
+        LOG["file"] = None
 
 
 if __name__ == "__main__":
