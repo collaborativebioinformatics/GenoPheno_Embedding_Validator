@@ -1,0 +1,273 @@
+PROMPT HISTORY - post-hackathon cleanup of GenoPheno_Embedding_Validator
+=========================================================================
+
+Prompt 1 - Split the repo into two pipelines, clean up part 1, test on CPU
+--------------------------------------------------------------------------
+Request (paraphrased): The project is a pipeline in two parts: (1) haplograph -> embeddings ->
+fine-tuning Evo 2, and (2) proteomics -> embeddings -> fine-tuning Evo 2. Put each part's scripts
+and folders in its own subdirectory and organize the README in two parts, changing only formatting
+(no content removed or modified) and adding information about code the README does not mention.
+Do not modify part 2 code; clean up only part 1 with the hackathon-cleanup skill. For part 1: add
+download instructions to the README and a download_haplograph.py script (genome-wide or per
+chromosome) that produces the training and test sets for fine-tuning/testing Evo 2; remove
+2_ancestry_labels.py; merge step 3 with the RAPIDS step 3 (node2vec, xgboost and gnn, no ancestry
+labels); merge step 4 with the BioNeMo step 4 behind a --bionemo flag, taking step 3's embeddings;
+make step 5 a validator of the fine-tuned Evo 2 on the test set; remove scratch_code/; move
+How_to_use_rapids into README or DOCUMENTATION; keep and fix install_evo2.sh and
+validation_tasks.txt; test the pipeline on CPU (no GPU here) but make it run on GPU; include RAPIDS,
+CuPy, BioNeMo and Nemotron if possible; document installation and running in DOCUMENTATION.md.
+
+Decisions confirmed with the user:
+  - XGBoost (step 3) target without labels: the node's haploblock region (genomic bins).
+  - 4b_finetune_evo2_hash.py: kept as an optional extra in part 1.
+  - data/ and clinical_dashboard/ go to part 2; example_test_run/ (ancestry checkpoint) deleted.
+  - Nemotron: optional plain-language summary of the step-5 report (--nemotron-summary).
+
+Changes:
+  Layout (git mv, history kept)
+    - part1_haplograph/: 1_build_graph.py, 3_node_embeddings.py, 4a_finetune_evo2_embeddings.py,
+      4b_finetune_evo2_hash.py, 5_validate_evo2.py, install_evo2.sh, validation_tasks.txt.
+    - part2_proteomics/: proteomics_prep/, synthtan_prolm/, proteomics_emb/, data/,
+      clinical_dashboard/ (contents unchanged; .gitignore path of proteomics_prep/example_out updated).
+    - Deleted: 2_ancestry_labels.py, 3_node_rapid_embeddings.py (merged into step 3),
+      4a_finetune_evo2_embeddings_bionemo.py (merged into step 4), scratch_code/,
+      example_test_run/, How_to_use_rapids (moved into DOCUMENTATION.md section 10.3).
+  New part 1 files
+    - download_haplograph.py (step 0): downloads nodes/edges for all or selected chromosomes,
+      verifies MD5 against checksums.md5, writes splits/train_individuals.txt and
+      test_individuals.txt (BH_26 halves by default, or --split random stratified by population)
+      plus split.json.
+    - haplo_common.py: shared helpers (downloads, individual lists, training set id, device
+      selection, synthetic haplograph for --test) replacing 5 duplicated copies.
+    - evo2_model.py: GenomeData, Evo2Runner (evo2 package), BioNeMoEvo2Runner (from the BioNeMo
+      script), MockEvo2Runner (CPU stand-in), NextClusterModel (new layers + loss), load_finetuned
+      (rebuilds a step-4 model for step 5).
+    - requirements.txt (numpy, pandas, scipy, torch, xgboost).
+  Changed part 1 scripts
+    - 1_build_graph.py: reads step 0's raw/ and splits/ (no downloading); train-only by default;
+      copies test_individuals.txt into the graph folder; --no-split for all individuals; clear
+      errors; --test.
+    - 3_node_embeddings.py: merged with the RAPIDS version (--rapids: cuML/CuPy SVDs, separate
+      cache files); --method all (default) runs node2vec, gnn and xgboost; xgboost predicts
+      haploblock-region bins (--xgb-region-bins) instead of ancestry; booster moved to CPU before
+      leaf prediction; input validation; --test.
+    - 4a_finetune_evo2_embeddings.py: merged with the BioNeMo version (--bionemo); --mock-evo2 for
+      CPU checks; objective "next" only (ancestry removed); checkpoint records backend, embeddings
+      checksum and chromosome count; --out; validation of arguments; --test.
+    - 4b_finetune_evo2_hash.py: uses the shared Evo2Runner; --mock-evo2; --test on a synthetic TSV.
+    - 5_validate_evo2.py: new task test_set_performance (queries the fine-tuned model on the test
+      individuals: loss, perplexity, top-1/top-5, generalization gap, bigram baseline); default
+      split = the graph's own train/test files (BH_26 URL as fallback); --nemotron-summary (NVIDIA
+      NIM, sample IDs and paths scrubbed); --test; model_kind knows the mock/bionemo backends.
+    - validation_tasks.txt: adds test_set_performance.
+    - install_evo2.sh: fails clearly without Linux/nvidia-smi/Python; any GPU with compute
+      capability >= 8.0; /etc/os-release instead of lsb_release; x86_64 and aarch64 CUDA repos;
+      clones evo2 to $EVO2_SRC; installs requirements.txt; SKIP_CUDA_TOOLKIT / SKIP_EVO2_TEST.
+  Docs
+    - README.md: two parts (Part 1 / Part 2) plus repository layout; all original lines kept
+      (checked line by line), headings/bullets reformatted, the interleaved "Hash-phenotype" and
+      "Running the whole genome" code blocks untangled and the broken ''' fences fixed, part 2 link
+      targets updated; added: change notes, download instructions, quick start, script table,
+      test_set_performance, Nemotron, and the undocumented part 2 files (data/, dashboard, notebook).
+    - DOCUMENTATION.md: rewritten to match the code (removed LoRA/micro-batch/activation
+      checkpointing claims that were never implemented), RAPIDS guide merged in, GPU tools section,
+      tested-vs-untested table with the chr21 results, installation (CPU, Evo 2, RAPIDS, BioNeMo,
+      Nemotron) and how to run the pipeline at the end.
+    - .gitignore: pipeline outputs, *.pt, __pycache__.
+  Testing (CPU only, Apple M5, Python 3.9 venv)
+    - All six --test flags pass.
+    - Real chr21 with the BH_26 split, end to end: download + MD5 check; graph 166,754 nodes /
+      1,520,370 edges; node2vec, GNN and XGBoost embeddings; step 4 with --mock-evo2; step 5
+      (consistent split, no leakage, test_set_performance; bigram baseline 0.41 top-1).
+    - The rebuilt model in step 5 reproduces the stored validation accuracy exactly.
+    - Not run (no GPU): Evo 2, BioNeMo, RAPIDS, CUDA XGBoost; Nemotron only against a local fake
+      endpoint.
+
+Prompt 2 - Commit the cleanup
+-----------------------------
+Request: commit this with a short message summing up the cleanup.
+Changes: committed everything on branch post-hack-cleanup (45458ee).
+
+Prompt 3 - Code review of part 1 (/code-review), then fix all findings
+---------------------------------------------------------------------
+Request: review the code of part 1 only (no changes to part 2 / proteomics); then "fix all ten,
+rerun the tests and commit".
+Findings and fixes (all in part1_haplograph/):
+  1. Evo 2 is kept in bf16, so in-place AdamW updates at lr 1e-5 round away and "fine-tuned"
+     blocks never change. evo2_model.fit now optimizes fp32 master copies (MasterWeights) and
+     writes them back each step. Checked: after 160 steps a bf16 layer changed 208/256 weights
+     with master copies vs 0/256 with in-place updates.
+  2. Step 3 reused embeddings / SVD caches after a graph rebuild in the same folder. Outputs now
+     record graph_id (hash of graph_info.json); caches include it; step 4 refuses stale embeddings.
+  3. Step 1 silently kept an existing graph built with other settings. It now compares chromosomes,
+     --edges, --min-lift and train/test set ids with graph_info.json and stops on a mismatch
+     (--force rebuilds, --out writes elsewhere).
+  4. 4b did not validate --val-frac (crash with 1.0). Added the check and an empty-train guard.
+  5. Step 1 with --train-individuals wrote no test file, so step 5 fell back to BH_26 half_B
+     (possible overlap). Step 1 now takes the split's test file when the train file is the split's
+     own and warns otherwise; step 5 refuses a graph with a training set but no test file.
+  6. URL downloads were cached by file name and could resolve to a local file of the same name.
+     Now cached under downloads/<hash of URL>/ (haplo_common.url_cache_path).
+  7. Step 4 --chroms 21,22 failed (no chr prefix). Uses parse_chroms like the other scripts.
+  8. Step 5 loaded the checkpoint twice; it now creates the Model once and shares it.
+  9. Step 0 re-hashed every cached file on each run; verified files are recorded (size, mtime) in
+     raw/verified.json and skipped.
+  10. Duplicated code: 4a and 4b now share evo2_model.fit / config_of; step 5 uses haplo_common's
+      log, is_url, download and read_graph_individuals.
+Docs: README (own "Now:" note on the step-5 fallback) and DOCUMENTATION updated for 1, 2, 3, 5, 9.
+Tests: all six --test flags pass; targeted checks for every fix; the real chr21 pipeline rerun on CPU.
+
+Prompt 4 - Three improvement iterations on part 1 (brainstorm -> code review -> spec-tester)
+--------------------------------------------------------------------------------------------
+Request: iterate 3 times; each time run /hackathon-brainstorm on the CURRENT part 1 (not from
+scratch) and implement its suggestions, run /code-review on the modified code and apply its
+findings, then run the spec-tester agent on part 1 and fix the inconsistencies it finds. Leave
+part 2 entirely alone.
+
+Iteration 1
+  Brainstorm: 10 hypotheses scored; pursued H1 (held-out co-occurrence test of the embeddings),
+  H2 (paired bootstrap CIs over test individuals), H3 (bigram conditional entropy floor), H4
+  (region-conditioned accuracy); H5-H7 deferred to later iterations, H8-H10 dropped. Plan written to
+  part1_haplograph/IMPROVEMENT_PLAN.md and PROMPTS.md (README.md not overwritten: the skill's
+  README/requirements outputs were redirected there; no new dependencies).
+  Implemented: 5_validate_evo2.py task embedding_cooccurrence (AUC of embedding cosine for test-set
+  co-occurrence, distance-matched, references: genomic proximity and train lift); test_set_performance
+  gained paired bootstrap CIs, region-conditioned top-1 and the bigram entropy floor;
+  validation_tasks.txt and DOCUMENTATION.md updated.
+  First chr21 result: co-occurrence AUC XGBoost 0.713, node2vec 0.546, GNN 0.534 (later shown to be
+  a cluster-frequency artifact, see code review).
+  Code review (10 findings, all fixed in 5_validate_evo2.py): (1) warn when the graph used test
+  individuals (AUC not held-out); (2) distinct pairs and a bootstrap over haploblock regions instead
+  of over correlated pairs; (3) the bigram entropy is a reference, not a floor (renamed
+  bigram_reference_entropy, test_loss_minus_bigram_reference); (4) labels were dominated by cluster
+  frequency: pairs now need >= min_expected (5) expected test co-carriers, plus frequency-matched AUC
+  and a cluster-frequency reference; (5) the self-test now asserts CI coverage, region top-1 >= top-1,
+  proximity ~0.5, train lift and GNN > 0.5; (6) mismatched embedding files reported in notes; (7)
+  embedding_cooccurrence only in the default task list when embeddings exist, skips instead of
+  failing; (8) docstring outputs updated; (9) region-conditioned top-1 counts ties as misses; (10)
+  one random generator per task.
+  Corrected chr21 result (3,228 pairs, 116 positive): GNN 0.978, XGBoost 0.968, node2vec 0.881,
+  train-lift reference 0.991, proximity 0.618, cluster frequency 0.354. Bigram top-1 0.418
+  [0.410, 0.426]; bigram reference entropy 1.82 nats.
+  Spec-tester (9 findings, all fixed; 13 regression tests added in part1_haplograph/tests/, all pass):
+    1. HIGH security: step 5 fell back to torch.load(weights_only=False), so a crafted .pt ran code.
+       Now weights_only=True only; anything else is refused.
+    2. HIGH leakage: steps 3/4 accepted any --train-individuals (even the test set). train_columns now
+       refuses any set other than the graph's; embedding_cooccurrence marks embeddings from another
+       training set as not held-out; model_info also counts test individuals among val_individuals.
+    3. --gwas replaced the default step-5 tasks; it now adds to them (docstring updated).
+    4. Step 5 did not check a model's graph build / embeddings; load_finetuned now fails the task.
+    5. Step 1's per-chromosome cache ignored --raw-dir / re-downloads; now keyed by raw file
+       (path, size, mtime).
+    6. Nemotron: relative/Windows paths and non-1000G sample names leaked, the key went to any URL
+       incl. http and across redirects. Now: directories scrubbed, file-name/column fields dropped,
+       graph individual names scrubbed, https or localhost only, redirects not followed.
+    7. Step 3 reused embeddings after settings changed; outputs now record a settings id; the
+       features cache includes seed and RAPIDS sample size.
+    8. Step 0 kept old half_A/B.txt when --splits-url changed; downloads now cached per URL.
+    9. Minor: step 1 --test-individuals URL cached in the workdir (not shared /tmp); the training loop
+       no longer drops the last partial batch; clear errors for truncated/malformed nodes files,
+       non-0/1 carriers, bad task lines and permutations=0; install_evo2.sh gets EVO2_REF and tests
+       evo2_7b_base; docs: CUDA 12.8 / driver 570, cache and download paths.
+  Committed as 9f420e3.
+
+Prompt 5 - Commit after each iteration; continue with iterations 2 and 3
+-------------------------------------------------------------------------
+Requests: "commit after each iteration"; "continue with iteration 2 after the spec-tester fixes, then
+continue with iteration 3"; "in iteration 2, make sure the code is minimalistic, that there is no
+redundancy and that the number of lines is at the same time sufficient to make the code work as
+expected but also not redundant".
+
+Iteration 2 (priority: minimal, non-redundant code)
+  Brainstorm: pursued H5 (merge rare clusters into one token per region; default merges only
+  clusters never seen in training), H11 (report the share of merged test targets), M1 (module
+  docstrings cut to purpose / output files / usage; DOCUMENTATION.md and --help hold the rest) and
+  M2 (dead / duplicated code); dropped H6 (comparison script) and H7 (pipeline runner) as redundant
+  with summary.json and DOCUMENTATION section 11.
+  Implemented: evo2_model.GenomeData(min_support) + step 4 --min-support (stored in the checkpoint,
+  reapplied by step 5; older checkpoints = no merging); test_targets_merged_rare_share in step 5;
+  haplo_common.check_args replaces three copied validation loops; removed save_json and a legacy
+  model_info branch; docstrings trimmed (step 5: 150 -> 36 lines).
+  chr21 vocabulary: 166,754 tokens without merging, 103,011 at --min-support 1, 11,789 at 5.
+  Line count of part 1 pipeline code (scripts + install_evo2.sh, without tests): 4,311 -> 4,006 (tests: 284 -> 422 lines).
+  Code review (5 findings, all fixed): drop consecutive duplicate tokens created by merging (they
+  inflated top-1 and bigram accuracy); merge per (chromosome, region); min_support is now a required
+  GenomeData argument (no third default); model_info notes when a 4a checkpoint has no training
+  list; new regression test test_min_support_merging (14 tests).
+  Spec-tester (no high, 2 medium, 5 low, 6 redundancies; all fixed; tests/test_iteration2.py, 18 tests):
+    M1 at --min-support 1 the merged token never occurs in training (chr21: 0 of 559 learnable), so
+       it only adds certain misses: default is now 2 (550 of 567 learnable).
+    M2 rarity counted step 4's validation individuals: GenomeData now takes support_from (step 4's
+       own training individuals; step 5 rebuilds them from the checkpoint).
+    L1 --splits none put the graph's test half in step 5's train set: now the model's own training
+       individuals.
+    L2-L5 docs: exact reproduction only when step 4 evaluated all validation sequences; docstrings
+       document outputs (inputs in DOCUMENTATION); "cluster" -> "token" after merging; plan table
+       (H11 added, H5 marked done, H6/H7 struck); leakage check wording.
+    Redundancy removed: METHODS and EDGE_FILE defined once in haplo_common; step 5 fetch() replaced
+       by read_individual_list; individuals/carriers check once in GenomeData; Model._names helper;
+       repeated meta["config"] lookups.
+  Committed as 969b591.
+
+Iteration 3 (final)
+  Brainstorm: pursued H12, a positive control for the step-4 learning setup (every model so far had
+  test top-1 ~0 vs bigram 0.44, and nothing showed the setup could learn at all); H17 (positional
+  signal) as backup; dropped H13 (local softmax), H14 (GPU smoke mode), H16 (calibration).
+  Result: the control FAILED (synthetic, mock backbone: top-1 0.13 vs bigram 0.49, region-conditioned
+  0.66): inputs and candidate keys had no genomic position, so no model - Evo 2 included - could tell
+  which region comes next. Fix: step 4 --pos-freqs (default 16) appends a standardized sin/cos
+  encoding of each cluster's start to its embedding (input and candidate keys); stored in the
+  checkpoint, reapplied by step 5 (older checkpoints: none). Control: 0.48 with vs 0.11 without the
+  encoding, bigram 0.53 (317 held-out predictions). chr21, 3 CPU epochs of the mock: 0.041 with vs
+  0.010 without, bigram 0.44 - a real GPU training budget is needed there.
+  Code review (7 findings, all fixed): the control test passed by one prediction (now half the
+  training set held out, >= 200 predictions asserted); the "fails without encoding" test replaced by
+  a shape/scale test; encoding standardized and wavelengths capped at the chromosome span (no
+  constant columns); docs quote the test's own numbers; no-op test arguments removed; --pos-freqs < 0
+  rejected; unknown starts encoded as 0.
+  Spec-tester (no critical/high/medium; 2 low, 3 info; all fixed): --pos-freqs 1 now uses the longest
+  wavelength (was 10 kb only); docs say "largest start coordinate", NaN-safe floor; model_info no
+  longer flags the validation set as leakage under --splits none; test docstring; plan table updated
+  (--pos-freqs row, H17 superseded, H15 slot). Confirmed: steps 4 and 5 build the same encoding (any
+  --chroms), stored metrics reproduce, and the control holds on the graph's real test half (0.51 vs
+  0.13, bigram 0.52). tests/test_audit3.py added (22 tests in total, all passing).
+  Final pipeline code: 4025 lines (tests: 487).
+
+## Prompt: make README and DOCUMENTATION generic (no hackathon, no GWAS data)
+"now remove all references to the hackathon from README and DOCUMENTATION, make them explain the key concepts in a short pipeline overview, keep quick start, dependencies, install, then for each step write a 3-4 sentece overview and usage with commands for testing and for the full run on whole genome and GPU. remove GWAS data for now. make the two documents generic for an external user, not only understandable for the hackathon participants. but modify as little as possible."
+Outcome: README part 1 rewritten as pipeline overview (key concepts + step table), quick start, dependencies, install, then one section per step (3-4 sentences + test and full-run commands); the "changes after the hackathon" box, outdated hackathon-time commands and "Now:" notes, and "Getting GWAS data" removed; part 2 text de-hackathoned (2 lines). DOCUMENTATION: hackathon and GWAS references removed, a test/full-run usage block added under each step in section 4. No code changed; 5_validate_evo2.py --test passes.
+
+## Prompt: fix IMPROVEMENT PLAN, commit; add GWAS testing and the GWAS enrichment task, review, commit
+"fix IMPROVEMENT PLAN too and commit. then add the GWAS testing and GWAS enrichment task to the pipeline, check with code-reviewer and spec-tester that it works and is documented in README and DOCUMENTATION as expected; then commit."
+Outcome: IMPROVEMENT_PLAN.md de-hackathoned, committed (835e4c7). New step 0b download_gwas.py (GWAS Catalog, one trait by --trait regex / --trait-id, dedup per position, GRCh38; the haplograph regions are identical to the hg38 HaploHash blocks). gwas_enrichment: mode=auto|summary|hits (catalog hit lists were misread as summary statistics), missing-file and build checks, top_region, LD note; step 5 --test checks a planted hotspot. Activated in validation_tasks.txt; README/DOCUMENTATION step 0b + task docs. code-reviewer (3 blocking) and spec-tester (0 critical/high, 3 medium, 6 low) findings fixed: study count before dedup, regex/label/zip validation, https only, window>0 counts a SNP for every haploblock it reaches, warn at >5% outside span, no top region without hits, --trait-id multi-trait behaviour documented. Real chr21 body height: 216 hits, 8 haploblocks q<0.05, top chr21_34303666-34352790 (14 hits, 42x). 32 tests pass; all self-tests pass.
+
+## Prompt: address the GWAS limitations, review, test step 5 and the whole pipeline on a small test set
+"address the limitations, then evoke code reviewer and spec tester and apply their suggestions. test step 5 after modifications and the whole pipeline on a small test set."
+Outcome: the per-haploblock "enrichment" on chr21 height (8 haploblocks) was found to be an artifact of correlated (LD-clustered) hits: rotating the hits with their spacing kept reproduces 7.9 of the 8 calls. gwas_enrichment now clumps hits into independent loci (clump=auto: 25 kb hit lists, 250 kb summary statistics), reports two nulls (loci moved at random -> empirical_fdr; all hits rotated -> empirical_fdr_rotation, with a warning) and replaces the uninformative "hits inside haploblocks" global test by a same-haploblock hit-pair test (do haploblock boundaries keep GWAS loci together?). Summary-statistics nulls move hit labels over the SNP order. Two code-review and two spec-test rounds applied (permutations=0, parameter validation, shared boundaries, gap-only SNPs, factorized offsets, coverage as interval union, no-power note, top_region guard, self-test guard). chr21 height: clump=25 kb -> 128 loci, 0 enriched; pairs 361 vs ~296 under rotation (p ~0.07-0.09). Whole pipeline on chr21 with live downloads (haplograph + GWAS Catalog) ran end to end on CPU; all --test runs pass; 44 tests pass.
+
+## Prompt: renumber the pipeline steps; setup.py installer
+"fix the numbering of pipeline step: script names and comments inside, documentation, readme. create a script setup.py that install requires dependencies and includes all from install_evo2.sh, add logs what package is installed with low verbose level but clear messages if something goes wrong."
+Outcome: steps renumbered 1-6 (1_download_haplograph, 2_build_graph, 3_node_embeddings, 4a/4b finetune, 5_download_gwas, 6_validate_evo2) in file names, headers, comments, messages, tests, README, DOCUMENTATION, validation_tasks.txt and the plan files; a stale import in step 2's self-test found and fixed, tests/test_layout.py added. setup.py replaces install_evo2.sh (removed): CPU core (current Python or --venv) and --evo2 (all former install steps), one log line per step, failing command output + hint, --dry-run, --verbose; tests/test_setup.py. Real CPU install on macOS works and the pipeline self-test passes in it. 49 tests pass.
+"when done, verify with code reviewer and spec tester that all scripts and the pipeline work as expected" -> reviews running.
+"commit every big change"
+Code review (renumbering + setup.py) -> "fix all findings, rerun tests and commit": setup.py verify() now catches imports that crash Python; --dry-run runs the read-only GPU/driver probes; flash-attn forced to build from source on sm_120 (FLASH_ATTENTION_FORCE_BUILD, FLASH_ATTN_CUDA_ARCHS); --verbose streams output; externally-managed-environment hint; os-release / compute-capability errors readable; evo2 branch refs follow the remote, torch kept at cu128; docstrings. Docs: stale step phrase, self-test scope (1-3, 4a, 5, 6), CUDA 12.8 driver, setup.py option table (--gpu, --dry-run, --verbose). Test names renumbered. 7 new setup tests; 56 tests and all self-tests pass. Not changed: part2_proteomics/proteomics_prep/README.md still names 1_build_graph.py (part 2 left untouched).
+Spec test (all scripts + chr21 pipeline after renumbering): renumbering and all documented chr21 numbers confirmed. Fixed: step 6 exits non-zero when a task fails (M1); step 2's download hint keeps --workdir; missing --model names step 4a; DOCUMENTATION validation_tasks excerpt, "what has been run" table (fresh chr21 numbers, step 5 row), cache file name, Python versions (CPU core >= 3.9, Evo 2 3.11/3.12), how to run pytest; setup.py venv errors name the real cause, dry run says nothing was installed; no \r progress lines in log files. 61 tests and all self-tests pass.
+
+"fix the part 2 README reference too" -> part2_proteomics/proteomics_prep/README.md line 165 now names part1_haplograph/2_build_graph.py (only change in part 2).
+
+## Prompt: apply part1_haplograph/IMPROVEMENT_PLAN.md, validate, remove the plan
+"the part1_haplograph/IMPROVEMENT_PLAN.md file contains information about improving the pipeline. read the file and apply the suggestions, think step by step to evaluate and implement each fix. use code-reviewer and spec-tester to validate the implementation. remove the part1_haplograph/IMPROVEMENT_PLAN.md file after its done. update the readme and specs within scripts accordingly to the fixes, but do not keep references to the previous version."
+Outcome (commit dabe8b6 + docs commit): phased haplotypes from the per-haploblock hash files (cluster index + 1 = node, verified against carriers), populations and pedigree pairs, families kept together in random splits; haplotype-level lift (train haplotypes only) as default, haplotypes.npz / junctions.npz; carrier_svd reference, XGBoost cis-partner target (dropped from --method all: near chance, does not beat carrier_svd), evo2_seq; 4a haplotype units, scaled-cosine / table heads, block softmax, masked objective (bidirectional, position kept at masked tokens), --backbone small (sinusoidal positions), --init random, best-val checkpoint, --resume, --smoke; 4b rebuilt (token input + attention pooling, simulated additive / cis / null traits with answer key, hash baseline; simulation folded into 4b so numbering follows dependencies); step 6 baselines (frequency, bigram, trigram, Li-Stephens HMM), strata, head_ceiling, masked_imputation, model_comparison, model_gwas, phenotype_prediction, junction_strength, embedding_cooccurrence with haplotype labels and carrier_svd delta. Synthetic data from a known block-HMM; positive controls pass (next CE within 10% of the true model; masked imputation 0.95 x HMM). Real chr21 (CPU, small backbone): beats identity-free +0.070 (exit criterion), bigram +0.007, below trigram and HMM; GNN embedding AUC 0.941 (+0.130 over carrier_svd); junction_strength rho 0.13. Not done: relatedness task (no related pairs in the data); matched GWAS background computed in step 6 (not step 5); GPU parts not run. IMPROVEMENT_PLAN.md and PROMPTS.md removed.
+Validation (code review x2 + spec test of the implemented plan), all findings applied:
+- Review: randomize shuffles parameters without reset_parameters (zeroing made every frozen Evo 2 block an identity); 4b reads every haploblock in --max-len windows; HMM keeps forward state only for masked (row, block) pairs, emission eps/K; evo2_seq loads haplotypes.npz once, cache key includes graph_id; non-overlapping masked spans (per_individual); model_comparison needs identical targets/positions and frees each model (gc); resume stores fp32 masters, rng state and a settings hash, best seeded with the untrained state; head_ceiling reports the optimised-oracle floor (chr21: 0.060) and ce_at_target_keys (0.209); phenotype_prediction refuses classifiers; shared rebuild() with backbone_fingerprint check; 4b --init-from compatibility checks (small backbone: size; hash input refused); strata model-baseline CIs; centred ridge with intercept; step 2 checks column order and accumulates edges per offset (chr21: same 89,147 edges, 0.76 GB); step 1 validates HASH and --jobs.
+- Spec test: masked_imputation works with --softmax all; model_gwas CI resamples hits with their matched sets (was anti-conservative); empty phenotype file stops cleanly; downloaded haplotype files are MD5-checked; doc fixes (section 8 max_examples, individual-units window, README --cudf). Embedding-only output keys were tried for the node2vec floor but failed the masked positive control, so reverted; the floor is documented (use --head table with node2vec).
+- 85 tests and all 7 --test runs pass.
+
+## Prompt: fixes after a GPU test run (NVIDIA Brev, RTX PRO 6000)
+"I did a test run on nvidia brev (rtx pro 6000) and spotted the following issues: setup error after 30 minutes concerning "no model evo2 1b base", the long setup is also an issue (replace flash-attn with something else with possible so that it works but takes less time to set up, if not possible to replace, keep flash-attn); step 1 error concerned no clusters in nodes.csv.gz for chr6 for some reason; create a subdirectory called logs with files log-setup and one log file per step (called log-step1 etc). quick start in README should include one output directory; all commands in README should be runnable without any modifications. create a pipeline orchestrator script that chains all steps to run the whole pipeline."
+Outcome:
+- Setup: evo2's generation test no longer accepts evo2_7b_base (choices evo2_7b, evo2_1b_base, evo2_20b, evo2_40b), which failed after the 30-minute flash-attn build. flash-attn replaced: vortex has a PyTorch scaled_dot_product_attention path (use_flash_attn False; Evo 2 7B uses no ALiBi or sliding window), so load_evo2 turns flash-attn off when it is not installed. setup.py --evo2 no longer compiles anything or installs the CUDA toolkit; it ends with 4a --smoke, which also checks Evo 2's next-nucleotide accuracy on evo2's own test sequences. Log: haplograph/logs/log-setup.
+- chr6: one MHC haploblock (chr6_31480875-31603888) has 7 nodes in nodes.csv.gz but 625 hash clusters upstream (the other 2,286 chr6 haploblocks match). Steps 1-2 now leave such haploblocks out with a warning (raw/<chrom>/haplotypes_skipped.tsv, graph_info.json), stopping above 1%.
+- run_pipeline.py: steps 1-6 into one output folder, logs/log-step1 ... log-step6, graph folder per chromosome selection, skip/resume logic, --test mode. README quick start rewritten around it; every README command uses explicit paths (no $G, no placeholders).
+"verify with code reviewer and spec tester, then commit using a few separate commits"
+Outcome: a real chr21 CPU run of the quick start found an int32 overflow in 4b's cis simulation (fixed; the run then completed in ~16 min, all 9 tasks). Code review: --test guard for every step selection, missing inputs count as stale, safe auto-resume, tasks-file edits checked, unbuffered logs, chromosome normalisation, load_evo2/dna_accuracy hardening, script headers without $G, DOCUMENTATION evo2_seq sequence. Spec test: atomic .resume with a clear error, --chroms validated, stale logs removed, step 1 summary count. 96 tests and all --test runs pass.
