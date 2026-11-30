@@ -252,9 +252,34 @@ def convert_inference_tensors(net):
     return n
 
 
+def flash_attn_installed():
+    """True if flash-attn imports. Otherwise registers an empty flash_attn_2_cuda module, because vortex
+    (vtx 1.1) imports flash-attn's CUDA extension in vortex.ops whether or not it uses it; with
+    use_flash_attn=False (load_evo2) nothing in it is called."""
+    import sys
+    import types
+    if getattr(sys.modules.get("flash_attn_2_cuda"), "haplograph_stand_in", False):
+        return False                                      # decided by an earlier call: the stand-in is registered
+    try:
+        import flash_attn  # noqa: F401
+        return True
+    except Exception:                                     # not installed, or a broken build (ABI mismatch)
+        pass
+    stub = types.ModuleType("flash_attn_2_cuda")         # VERSION-SENSITIVE: vortex/ops/attn_interface.py
+
+    def missing(attr):
+        raise AttributeError(f"flash_attn_2_cuda.{attr}: flash-attn is not installed, so Evo 2 must be loaded "
+                             "with load_evo2() (evo2_model.py), which turns use_flash_attn off")
+    stub.__getattr__ = missing
+    stub.haplograph_stand_in = True
+    sys.modules["flash_attn_2_cuda"] = stub
+    return False
+
+
 def load_evo2(name):
     """evo2.Evo2(name). Without flash-attn installed, Evo 2 is built with vortex's PyTorch attention
     (scaled_dot_product_attention), the same computation without the flash-attn build."""
+    flash = flash_attn_installed()
     try:
         import evo2.models as evo2_models                     # VERSION-SENSITIVE: evo2 builds StripedHyena(config)
     except ImportError as e:
@@ -263,11 +288,6 @@ def load_evo2(name):
     if build is None:
         die("this evo2 version no longer builds its model with evo2.models.StripedHyena: update load_evo2() in "
             "evo2_model.py, or install flash-attn")
-    try:
-        import flash_attn  # noqa: F401
-        flash = True
-    except Exception:                                     # not installed, or a broken build (ABI mismatch)
-        flash = False
     seen = []
 
     def no_flash(config):

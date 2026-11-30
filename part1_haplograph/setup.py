@@ -40,6 +40,10 @@ HERE = Path(__file__).resolve().parent
 TORCH = ["torch==2.7.1", "--index-url", "https://download.pytorch.org/whl/cu128"]
 EVO2_GIT = "https://github.com/arcinstitute/evo2"
 CORE = ["numpy", "pandas", "scipy", "torch", "xgboost"]
+# evo2 is imported as load_evo2() imports it: without flash-attn, vortex needs a stand-in flash_attn_2_cuda
+EVO2_PRELUDE = (f"import sys\nsys.path.insert(0, {str(HERE)!r})\ntry:\n    import evo2_model\n"
+                "    evo2_model.flash_attn_installed()\nexcept Exception as e:\n"
+                "    print(f'evo2_model FAILED {type(e).__name__}: {e}')\n")
 LOG = {"file": None}                                      # <log-dir>/log-setup, opened by main()
 
 
@@ -112,13 +116,13 @@ def make_venv(python, venv, args):
     return str(py)
 
 
-def verify(py, modules, args):
-    """Import each module and log its version."""
+def verify(py, modules, args, prelude=""):
+    """Import each module (after running `prelude`) and log its version."""
     if args.dry_run:
         return
-    code = ("import importlib, sys\nfor m in sys.argv[1:]:\n    try:\n        v = getattr(importlib.import_module(m), "
-            "'__version__', 'ok')\n        print(f'{m} {v}')\n    except Exception as e:\n"
-            "        print(f'{m} FAILED {type(e).__name__}: {e}')")
+    code = prelude + ("import importlib, sys\nfor m in sys.argv[1:]:\n    try:\n        v = getattr("
+                      "importlib.import_module(m), '__version__', 'ok')\n        print(f'{m} {v}')\n    except Exception as e:\n"
+                      "        print(f'{m} FAILED {type(e).__name__}: {e}')")
     r = subprocess.run([py, "-c", code, *modules], text=True, capture_output=True)
     lines = r.stdout.splitlines()
     seen = {line.split()[0] for line in lines if line.strip()}
@@ -191,7 +195,7 @@ def install_evo2(args):
     pip(py, ["-e", src, TORCH[0]], f"evo2 ({args.evo2_ref}, light install, no Transformer Engine)", args,
         extra=["--extra-index-url", TORCH[2]])                       # keep the CUDA 12.8 torch
     pip(py, ["-r", HERE / "requirements.txt"], "pipeline packages (requirements.txt)", args)
-    verify(py, CORE + ["triton", "vortex", "evo2"], args)
+    verify(py, CORE + ["triton", "vortex", "evo2"], args, prelude=EVO2_PRELUDE)
     if args.skip_evo2_test:
         log("Evo 2 check on the GPU: skipped")
     else:

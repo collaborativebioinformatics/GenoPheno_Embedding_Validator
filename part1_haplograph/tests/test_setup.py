@@ -85,3 +85,28 @@ def test_cpu_dry_run_plans_a_venv_and_the_requirements(capsys, tmp_path):
     setup.main(["--dry-run", "--venv", str(tmp_path / "env"), "--log-dir", str(tmp_path)])
     out = capsys.readouterr().out
     assert "-m venv" in out and "requirements.txt" in out
+
+
+def test_verify_imports_evo2_without_flash_attn(tmp_path, monkeypatch):
+    """vortex (vtx 1.1) runs `import flash_attn_2_cuda` when evo2 is imported: setup's import check must
+    import evo2 the way load_evo2() does, so a missing flash-attn is not reported as a broken install."""
+    (tmp_path / "flash_attn.py").write_text("raise ImportError('flash-attn is not installed')\n")
+    (tmp_path / "vortex_like.py").write_text("import flash_attn_2_cuda\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    args = setup.argparse.Namespace(dry_run=False, verbose=False)
+    with pytest.raises(setup.SetupError):
+        setup.verify(setup.sys.executable, ["vortex_like"], args)
+    setup.verify(setup.sys.executable, ["vortex_like"], args, prelude=setup.EVO2_PRELUDE)
+
+
+def test_verify_does_not_blame_working_packages_for_a_failing_prelude(tmp_path, monkeypatch, capsys):
+    """If evo2_model cannot be imported in the venv (here: a broken pandas), setup's import check must not
+    report numpy, torch, ... as 'FAILED (the import crashed Python)': only what actually failed."""
+    (tmp_path / "pandas.py").write_text("raise ImportError('pandas is broken (simulated)')\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    args = setup.argparse.Namespace(dry_run=False, verbose=False)
+    try:
+        setup.verify(setup.sys.executable, ["json"], args, prelude=setup.EVO2_PRELUDE)
+    except setup.SetupError:
+        pass                                                         # reporting the prelude itself is fine
+    assert "json FAILED" not in capsys.readouterr().out
