@@ -163,6 +163,7 @@ def fetch_haplotypes(workdir, chrom, url=HASHES_URL, jobs=8, verify=True):
     if len(skipped) > MAX_SKIPPED * len(regions):
         die(f"{chrom}: {len(skipped)} of {len(regions)} haploblocks have hash clusters that are not in nodes.csv.gz "
             f"(e.g. {skipped[0]}); check --hashes-url")
+    (raw / "haplotypes_skipped.tsv").unlink(missing_ok=True)        # from an earlier run
     if skipped:
         (raw / "haplotypes_skipped.tsv").write_text("region\treason\n" + "\n".join(skipped) + "\n")
         log(f"  warning: {chrom}: {len(skipped)} haploblock(s) left out, the hash clusters do not match the "
@@ -171,7 +172,7 @@ def fetch_haplotypes(workdir, chrom, url=HASHES_URL, jobs=8, verify=True):
     pd.DataFrame(cols, index=pd.Index(rows, name="haplotype")).to_csv(tmp, compression="gzip")
     os.replace(tmp, out)
     shutil.rmtree(parts, ignore_errors=True)
-    log(f"  {chrom}: {len(rows):,} haplotypes x {len(regions):,} haploblocks -> {out}")
+    log(f"  {chrom}: {len(rows):,} haplotypes x {len(cols):,} haploblocks -> {out}")
 
 
 def populations(workdir, individuals):

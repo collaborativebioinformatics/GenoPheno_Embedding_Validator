@@ -79,6 +79,7 @@ def test_a_haploblock_where_the_sources_disagree_is_left_out(tmp_path):
     G = next(wd.glob("*/graph_info.json")).parent
     blocks = np.load(G / "haplotypes.npz")["blocks"]
     assert region not in blocks and len(blocks) == 149
+    assert json.loads((G / "graph_info.json").read_text())["haploblocks_without_haplotypes"] == [region]
     script("3_node_embeddings").main(["--graph-dir", str(G)] + STEP3_FAST)
     script("4a_finetune_evo2_embeddings").main(["--graph-dir", str(G), "--out", str(tmp_path / "m.pt")] + STEP4_FAST)
     assert (tmp_path / "m.pt").exists()

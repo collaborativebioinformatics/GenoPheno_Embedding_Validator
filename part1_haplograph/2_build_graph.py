@@ -35,7 +35,7 @@ OUTPUT (in --out; default <workdir>/genome or <workdir>/<chrA>_<chrB>, + _train_
 Parsed chromosomes are cached in <workdir>/parts/<chrom>/, keyed by the raw files.
 
 USAGE
-  python 2_build_graph.py                       # all downloaded chromosomes -> haplograph/genome_train_half_A
+  python 2_build_graph.py --out haplograph/genome   # all downloaded chromosomes (default name: haplograph/genome_train_half_A)
   python 2_build_graph.py --chroms chr21,chr22  # -> haplograph/chr21_chr22_train_half_A
   python 2_build_graph.py --lift individual     # co-carriage lift from the dataset's edge file
   python 2_build_graph.py --cudf --chunksize 0  # pandas parts on the GPU (RAPIDS cuDF)
@@ -427,6 +427,8 @@ def build(args):
             "n_individuals": len(ref_inds), "isolated_nodes": int((deg == 0).sum()),
             "pair_source": "train_haplotypes" if args.lift == "haplotype" else f"dataset {EDGE_FILE[args.edges]}",
             "haplotypes": with_haps, "n_haploblocks": len(blocks_all) if with_haps else None,
+            "haploblocks_without_haplotypes": sorted(set(np.concatenate(regions_all)) - set(blocks_all))
+            if with_haps else None,                       # left out in step 1 or 2: the upstream sources disagree
             "train_only": train_names is not None, **requested}
     if train_names is not None:
         info.update({"train_individuals_source": args.train_individuals,
