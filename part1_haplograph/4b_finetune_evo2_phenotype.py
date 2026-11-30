@@ -32,9 +32,9 @@ OUTPUT  --out, default <graph-dir>/<backbone>[-random]_pheno_<trait>_<method>.pt
   trainable_params, metrics {before, best, last, best_step, history}, config.
 
 USAGE
-  python 4b_finetune_evo2_phenotype.py --graph-dir $G --method gnn --simulate cis
-  python 4b_finetune_evo2_phenotype.py --graph-dir $G --method gnn --phenotype height_train.tsv \\
-      --init-from $G/evo2_next_gnn.pt
+  python 4b_finetune_evo2_phenotype.py --graph-dir haplograph/genome --method gnn --simulate cis
+  python 4b_finetune_evo2_phenotype.py --graph-dir haplograph/genome --method gnn --phenotype height_train.tsv \\
+      --init-from haplograph/genome/evo2_next_gnn.pt
   python 4b_finetune_evo2_phenotype.py --input hash --hash-pheno hash_height.tsv
   python 4b_finetune_evo2_phenotype.py --test        # synthetic data, small backbone, CPU
 """

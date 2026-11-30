@@ -51,12 +51,12 @@ OUTPUT (--out-dir, default <graph-dir>/validation_<first model name>/)
 A failed task makes the script exit with code 1 after the report is written.
 
 USAGE
-  python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt
-  python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --gwas haplograph/gwas/height.tsv
-  python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --model $G/evo2-random_next_gnn.pt \
-      --model $G/small_next_gnn.pt --task model_comparison     # does pretraining help?
-  python 6_validate_evo2.py --model $G/evo2_masked_gnn.pt --graph-dir $G --task masked_imputation
-  python 6_validate_evo2.py --model $G/evo2_pheno_cis_gnn.pt --graph-dir $G --task phenotype_prediction
+  python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome --tasks validation_tasks.txt
+  python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome --gwas haplograph/gwas/height.tsv
+  python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --model haplograph/genome/evo2-random_next_gnn.pt \
+      --model haplograph/genome/small_next_gnn.pt --graph-dir haplograph/genome --task model_comparison
+  python 6_validate_evo2.py --model haplograph/genome/evo2_masked_gnn.pt --graph-dir haplograph/genome --task masked_imputation
+  python 6_validate_evo2.py --model haplograph/genome/evo2_pheno_cis_gnn.pt --graph-dir haplograph/genome --task phenotype_prediction
   python 6_validate_evo2.py --test                       # synthetic data, small backbone, CPU
 """
 import argparse

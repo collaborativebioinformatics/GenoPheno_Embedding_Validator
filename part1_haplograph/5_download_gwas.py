@@ -15,7 +15,7 @@ USAGE
   python 5_download_gwas.py --trait "^body height$" --label height     # trait name (regular expression)
   python 5_download_gwas.py --trait-id OBA_VT0001253 --label height_id   # by ontology ID (+ multi-trait rows)
   python 5_download_gwas.py --test                                    # synthetic catalog, no network
-  python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --gwas haplograph/gwas/height.tsv
+  python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome --gwas haplograph/gwas/height.tsv
 """
 import argparse
 import hashlib

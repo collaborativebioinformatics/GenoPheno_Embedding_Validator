@@ -30,10 +30,10 @@ OUTPUT  --out, default <graph-dir>/<backbone>[-random]_<objective>_<method>[_ind
   Step 6 rebuilds the model with evo2_model.load_finetuned().
 
 USAGE
-  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G                      # Evo 2, GPU
-  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --objective masked
-  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --init random         # control
-  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --backbone small      # control
+  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome                      # Evo 2, GPU
+  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --objective masked
+  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --init random         # control
+  python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --backbone small      # control
   python 4a_finetune_evo2_embeddings.py --smoke                                          # GPU check
   python 4a_finetune_evo2_embeddings.py --test                                           # CPU
 """

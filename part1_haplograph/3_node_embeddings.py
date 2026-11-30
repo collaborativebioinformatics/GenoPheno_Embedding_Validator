@@ -30,9 +30,9 @@ OUTPUT (in --graph-dir)
   evo2_seq_cache/<id>/     per-haploblock backbone outputs of evo2_seq (one folder per backbone setting)
 
 USAGE
-  python 3_node_embeddings.py --graph-dir haplograph/genome_train_half_A
-  python 3_node_embeddings.py --method xgboost --graph-dir $G --device cuda --rapids
-  python 3_node_embeddings.py --method evo2_seq --graph-dir $G                 # GPU, step 1 --sequences
+  python 3_node_embeddings.py --graph-dir haplograph/genome
+  python 3_node_embeddings.py --method xgboost --graph-dir haplograph/genome --device cuda --rapids
+  python 3_node_embeddings.py --method evo2_seq --graph-dir haplograph/genome                 # GPU, step 1 --sequences
   python 3_node_embeddings.py --test            # synthetic data, CPU, seconds
 """
 import argparse

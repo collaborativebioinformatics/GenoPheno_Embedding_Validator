@@ -59,14 +59,14 @@ A lift of 1 is chance level, above 1 means the clusters tend to be inherited tog
 
 ## 3. Working directory structure
 
-Everything is written under one root folder, `haplograph/` by default (`--workdir` of steps 1 and 2), inside the folder you run the scripts from. A **graph folder** holds one graph and everything derived from it; steps 3, 4 and 6 point at it with `--graph-dir`.
+Everything is written under one root folder, `haplograph/` by default (`--out` of `run_pipeline.py`, `--workdir` of steps 1, 2 and 5), inside the folder you run the scripts from. A **graph folder** holds one graph and everything derived from it; steps 3, 4 and 6 point at it with `--graph-dir`.
 
 ```
 haplograph/
 ├── raw/                               step 1 downloads (largest part)
 │   ├── checksums.md5, verified.json     (files already MD5-checked: re-runs skip re-hashing them)
 │   ├── phenotypes_real.csv, pedigree.txt
-│   ├── chr1/ nodes.csv.gz, edges.csv.gz, haplotypes.csv.gz [, rep_seq.tar.gz, rep_seq.md5]
+│   ├── chr1/ nodes.csv.gz, edges.csv.gz, haplotypes.csv.gz [, haplotypes_skipped.tsv, rep_seq.tar.gz, rep_seq.md5]
 │   └── ...
 ├── splits/                            step 1
 │   ├── train_individuals.txt          TRAINING set, one sample ID per line
@@ -78,8 +78,9 @@ haplograph/
 ├── gwas/                              step 5
 │   ├── <label>.tsv, <label>.json      GWAS hits of one trait (CHR, POS, SNP, P, PUBMEDID)
 │   └── catalog/                       the downloaded GWAS Catalog zip (cached)
+├── logs/                              log-setup (setup.py), log-step1 ... log-step6 (run_pipeline.py)
 ├── parts/                             per-chromosome cache (step 2), reused across graphs
-└── genome_train_half_A/               one GRAPH FOLDER  (= --graph-dir for steps 3, 4 and 6)
+└── genome/                            one GRAPH FOLDER  (= --graph-dir for steps 3, 4 and 6)
     ├── nodes.csv.gz, individuals.txt, carriers.npz, graph.npz, graph_info.json    step 2
     ├── haplotypes.npz, junctions.npz                                              step 2
     ├── train_individuals.txt, test_individuals.txt, populations.tsv, related_pairs.tsv   step 2
@@ -93,15 +94,27 @@ haplograph/
                                                  nemotron_summary.md, inputs/ (downloads)
 ```
 
-Graph folder names: `genome` (all 22 chromosomes) or e.g. `chr21_chr22` (a selection), plus `_train_<split name>` (`half_A` for BH_26, e.g. `random50_seed0` for a random split, or the stem of a `--train-individuals` file).
+Graph folder names: `genome` (all 22 chromosomes) or e.g. `chr21_chr22` (a selection), as `run_pipeline.py` and the commands in this document name them with step 2's `--out`. Without `--out`, step 2 adds `_train_<split name>` (`half_A` for BH_26, e.g. `random50_seed0` for a random split, or the stem of a `--train-individuals` file), e.g. `genome_train_half_A`.
 
 ## 4. Script reference
 
 Only the main options are listed; `--help` shows all of them, and each script's header documents its output formats. Every script has **`--test`**, which runs it on a small synthetic haplograph (2 chromosomes, 60 individuals, drawn from a known block-HMM) on the CPU in seconds; the test outputs go to `<system temp>/haplograph_selftest/`. Steps 3, 4a and 4b take the training set from the graph's `train_individuals.txt` and stop on any other.
 
+### `run_pipeline.py`: the whole pipeline
+
+Runs steps 1, 2, 3, 4a, 4b, 5 and 6 in order (each as its own process) into one output folder and logs each step's full output to `<out>/logs/log-step<step>`; see [section 11](#11-running-the-pipeline). It passes each step the settings of the run: the chromosomes, the backbone and device of steps 4a / 4b (`--backbone small` uses `--small-hidden 256 --small-layers 4`), the embedding method of step 4 (`--method`, default gnn; step 3 computes node2vec, gnn and carrier_svd), a simulated `cis` phenotype for step 4b (started from the step-4a model), the GWAS trait of step 5 (`--trait`, `--label`), and for step 6 a copy of `validation_tasks.txt` (in `<out>/`) pointing at this run's GWAS file, plus `phenotype_prediction` for the step-4b model. `--test` uses synthetic data (a haplograph, a GWAS Catalog and a genetic map, no network) and small settings.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out` | `haplograph` (`haplograph_test` with `--test`) | output folder for everything |
+| `--chroms` | all | e.g. `chr21` or `chr21,chr22`; the graph folder is `<out>/chr21`, `<out>/chr21_chr22` or `<out>/genome` |
+| `--backbone`, `--device` | `evo2`, auto | backbone of steps 4a / 4b; `cpu` / `cuda` for steps 3, 4a, 4b |
+| `--steps` | `1,2,3,4a,4b,5,6` | which steps to run |
+| `--force` | off | redo steps 2–4b even if their results exist |
+
 ### Step 1: `1_download_haplograph.py`
 
-Downloads `nodes.csv.gz` and the edge file of each chromosome from `https://data.haploblocks.org/haplograph/1000G/<chrom>/` and checks them against `checksums.md5`. With `--haplotypes`, it downloads `<chrom>_individual_hashes_<haploblock>.tsv` from `haploblock_hashes/1000G/<chrom>/` for every haploblock (the last 20 bits of each haplotype's hash are its cluster index), checks each downloaded file against `haploblock_hashes/1000G/all_chr_tsv_webserver.md5`, checks that every haplotype of every individual has exactly one cluster that exists in the haplograph, and writes `raw/<chrom>/haplotypes.csv.gz`. It writes the train/test split restricted to the haplograph's individuals, each individual's population (`phenotypes_real.csv`; used only to stratify step 6, never as a model input) and the parent-child and sibling pairs of the 1000 Genomes pedigree (BH_26 on the 2,548 haplograph individuals: none).
+Downloads `nodes.csv.gz` and the edge file of each chromosome from `https://data.haploblocks.org/haplograph/1000G/<chrom>/` and checks them against `checksums.md5`. With `--haplotypes`, it downloads `<chrom>_individual_hashes_<haploblock>.tsv` from `haploblock_hashes/1000G/<chrom>/` for every haploblock (the last 20 bits of each haplotype's hash are its cluster index), checks each downloaded file against `haploblock_hashes/1000G/all_chr_tsv_webserver.md5`, checks that every haplotype of every individual has exactly one cluster that exists in the haplograph, and writes `raw/<chrom>/haplotypes.csv.gz`. A haploblock whose hash clusters are not the haplograph's (the two upstream sources disagree; on the server, one chr6 haploblock in the MHC region, `chr6_31480875-31603888`, has 7 nodes and 625 hash clusters) is left out with a warning and listed in `raw/<chrom>/haplotypes_skipped.tsv`; more than 1% of a chromosome's haploblocks stops the step. It writes the train/test split restricted to the haplograph's individuals, each individual's population (`phenotypes_real.csv`; used only to stratify step 6, never as a model input) and the parent-child and sibling pairs of the 1000 Genomes pedigree (BH_26 on the 2,548 haplograph individuals: none).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -127,7 +140,7 @@ python 1_download_haplograph.py --haplotypes                  # full run: whole 
 
 Merges the chromosomes into one graph. Everything learned from data comes from the training individuals only (the split of step 1, or `--train-individuals`; `--no-split` uses all individuals). With `--lift haplotype` (the default when every chromosome has `haplotypes.csv.gz`) the candidate pairs and their counts come from the training haplotypes; with `--lift individual` they come from the dataset's edge file and are re-weighted on the training individuals.
 
-With haplotype data, step 2 also writes `haplotypes.npz` (int32 [2 × individuals, haploblocks]: row 2i / 2i+1 = haplotype 0 / 1 of individual i, value = node index; all individuals, because step 6 needs the test rows) and `junctions.npz` (`block`, `a`, `b`, `count`: training haplotypes with node a in haploblock column `block` and node b in the next one). The build stops unless every individual's two haplotypes reproduce its carriers in `nodes.csv.gz` exactly.
+With haplotype data, step 2 also writes `haplotypes.npz` (int32 [2 × individuals, haploblocks]: row 2i / 2i+1 = haplotype 0 / 1 of individual i, value = node index; all individuals, because step 6 needs the test rows) and `junctions.npz` (`block`, `a`, `b`, `count`: training haplotypes with node a in haploblock column `block` and node b in the next one). The build stops unless every individual's two haplotypes reproduce its carriers in `nodes.csv.gz` exactly; a haploblock where they do not is left out with a warning (more than 1% stops the build).
 
 If the graph folder already exists, step 2 compares the requested settings with its `graph_info.json`: identical settings reuse the graph, different ones stop with the differences listed. `--force` rebuilds in place (steps 3 and 4 then notice the new build), `--out` writes a new folder.
 
@@ -252,7 +265,7 @@ Usage (more in [section 11](#11-running-the-pipeline)):
 
 ```bash
 python 4b_finetune_evo2_phenotype.py --test                                       # test: simulated cis trait, small backbone
-python 4b_finetune_evo2_phenotype.py --graph-dir $G --method gnn --simulate cis   # full run: Evo 2, GPU
+python 4b_finetune_evo2_phenotype.py --graph-dir haplograph/genome --method gnn --simulate cis   # full run: Evo 2, GPU
 ```
 
 ### Step 5: `5_download_gwas.py`
@@ -323,8 +336,8 @@ Usage (more in [section 11](#11-running-the-pipeline)):
 
 ```bash
 python 6_validate_evo2.py --test      # test: steps 1-6 on synthetic data, every task
-G=haplograph/genome_train_half_A
-python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt   # full run: Evo 2, GPU
+python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome \
+    --tasks validation_tasks.txt                                     # full run: Evo 2, GPU
 ```
 
 ## 5. The train/test split and leakage protection
@@ -408,7 +421,7 @@ The small backbone learns more than frequency and position (it beats the identit
 
 **Recombination and GWAS on chr21.** `junction_strength` (Beagle's GRCh38 map, 596 boundaries): the next haploblock is harder to predict where recombination between the two is more frequent, both in the training haplotypes' transitions (Spearman ρ 0.129, 0.050–0.208) and in the small backbone's predictions (ρ 0.132, 0.052–0.198). `model_gwas` (body height, 131 loci in 105 haploblocks): the small backbone's surprisal, prediction entropy and the embeddings' dispersion at hit haploblocks do not differ from matched background (differences 0.006, 0.016, 0.005, CIs including 0). `masked_imputation`, `phenotype_prediction` and `model_comparison` were run on synthetic data only (tests and `--test`), not on chr21.
 
-Every script's `--test` passes, and the positive controls on the synthetic block-HMM pass (`tests/test_controls.py`): the small backbone's next-haploblock cross-entropy on test haplotypes is within 10% of the true generating model's, and a masked-objective small backbone imputes single haploblocks with 0.95× the concordance of the Li-Stephens HMM. **Not run, because no GPU was available:** Evo 2 itself (the `evo2` package; so `--init random` on Evo 2, `--smoke` on a GPU and `evo2_seq` with Evo 2), the BioNeMo backbone (written against the BioNeMo API, never executed), RAPIDS `--cudf` / `--rapids`, XGBoost on CUDA, `setup.py --evo2` beyond a dry run, and the Nemotron request against the real NVIDIA endpoint (tested against a local fake endpoint). Expect to fix small API or version issues on first real runs, especially in the parts marked `VERSION-SENSITIVE`.
+Every script's `--test` passes, and the positive controls on the synthetic block-HMM pass (`tests/test_controls.py`): the small backbone's next-haploblock cross-entropy on test haplotypes is within 10% of the true generating model's, and a masked-objective small backbone imputes single haploblocks with 0.95× the concordance of the Li-Stephens HMM. **Not run, because no GPU was available:** Evo 2 itself (the `evo2` package; so `--init random` on Evo 2, `--smoke` on a GPU and `evo2_seq` with Evo 2), the BioNeMo backbone (written against the BioNeMo API, never executed), RAPIDS `--cudf` / `--rapids`, XGBoost on CUDA, `setup.py --evo2` beyond a dry run here (a first run on an RTX PRO 6000 failed at evo2's generation test, which no longer accepts `evo2_7b_base`, after a 30-minute flash-attn build; both are gone from the install, and Evo 2 without flash-attn has not run on a GPU yet), and the Nemotron request against the real NVIDIA endpoint (tested against a local fake endpoint). Expect to fix small API or version issues on first real runs, especially in the parts marked `VERSION-SENSITIVE`.
 
 ### Modelling assumptions
 
@@ -469,19 +482,20 @@ Part 1 has a CPU core (all steps, with `--backbone small` in steps 3, 4a and 4b)
 cd part1_haplograph
 python setup.py --venv ~/haplograph-env  # numpy, pandas, scipy, torch, xgboost (requirements.txt); or omit --venv
 source ~/haplograph-env/bin/activate
-python 6_validate_evo2.py --test         # runs steps 1-3, 4a, 5 and 6 on synthetic data; should end with "self-test checks passed"
+python run_pipeline.py --test            # steps 1-6 on synthetic data into haplograph_test/; should end with "done"
 ```
 
 `setup.py` prints one line per step and the version of every package it installed; when a command fails it shows that command's last output lines and a hint (`--verbose` shows all output, `--dry-run` only prints the commands). On macOS, XGBoost needs the OpenMP runtime (`brew install libomp`; `setup.py` says so if the import fails). For a smaller CPU-only torch on Linux: `pip install torch --index-url https://download.pytorch.org/whl/cpu` before `setup.py`.
 
 ### 10.2 GPU with Evo 2 (Linux, NVIDIA GPU, CUDA 12.8)
 
-`python setup.py --evo2` checks the system (Linux, `nvidia-smi`, a driver for CUDA ≥ 12.8, compute capability ≥ 8.0, the Python), installs the CUDA 12.8 toolkit (Ubuntu, apt with sudo) and adds `CUDA_HOME` to `~/.bashrc` once, creates a venv in `~/evo2-env` with pip build tools and torch 2.7.1 (cu128), installs flash-attn 2.8.0.post2 (compiled from source on Blackwell, for the detected architecture), clones the `evo2` repository and installs it (light install, no Transformer Engine) and `requirements.txt`, imports every package and runs Evo 2's generation test:
+`python setup.py --evo2` checks the system (Linux, `nvidia-smi`, a driver for CUDA ≥ 12.8, a GPU with bf16, i.e. compute capability ≥ 8.0, the Python), creates a venv in `~/evo2-env` with torch 2.7.1 (cu128 wheels, which bring their own CUDA runtime), clones the `evo2` repository and installs it (light install: the 7B models in bf16, no Transformer Engine) and `requirements.txt`, imports every package, and runs `4a_finetune_evo2_embeddings.py --smoke` on the GPU: it downloads Evo 2 7B (~15 GB), checks a forward and backward pass, and checks that Evo 2 still predicts the next nucleotide of the evo2 package's own test sequences (accuracy well above the ~0.3 of chance). Nothing is compiled, so the install takes about 10 minutes plus the weights' download. Everything is logged to `haplograph/logs/log-setup`.
+
+Evo 2's attention layers run with PyTorch's `scaled_dot_product_attention` (vortex's non-flash code path, the same computation) when flash-attn is not installed; with flash-attn installed, they use it. Evo 2 is mostly Hyena layers, so flash-attn changes little at the sequence lengths of step 4 (≤ `--max-len` 1024 tokens).
 
 ```bash
 cd part1_haplograph
-python3 setup.py --evo2                  # auto-detects the GPU
-python3 setup.py --evo2 --gpu rtx        # or force RTX PRO 6000 Blackwell (sm_120) / --gpu l40s (sm_89)
+python3 setup.py --evo2
 source ~/evo2-env/bin/activate
 ```
 
@@ -491,20 +505,18 @@ source ~/evo2-env/bin/activate
 | `--venv` | `VENV` | `~/evo2-env` | venv location |
 | `--evo2-src` | `EVO2_SRC` | `~/evo2-src` | where the evo2 repository is cloned |
 | `--evo2-ref` | `EVO2_REF` | `main` | evo2 tag or commit (a release tag makes the install reproducible) |
-| `--max-jobs` | `MAX_JOBS` | `4` | parallel flash-attn compile jobs (more = faster, more RAM) |
-| `--skip-cuda-toolkit` | `SKIP_CUDA_TOOLKIT=1` | off | CUDA 12.8 is already installed in `/usr/local/cuda-12.8` |
-| `--skip-evo2-test` | `SKIP_EVO2_TEST=1` | off | skip the generation test (it downloads the `evo2_7b_base` weights, ~15 GB) |
-| `--gpu` | | `auto` | `auto` reads the compute capability from `nvidia-smi`; `rtx` = RTX PRO 6000 Blackwell (sm_120, flash-attn built from source), `l40s` = L40S (sm_89) |
+| `--skip-evo2-test` | `SKIP_EVO2_TEST=1` | off | skip the final GPU check (it downloads the `evo2_7b_base` weights, ~15 GB) |
+| `--log-dir` | | `haplograph/logs` | where `log-setup` is written |
 | `--dry-run` | | off | print the commands without running them (the GPU and driver checks still run) |
 | `--verbose` | | off | stream the full output of every command |
 
-`PYTHON` and `VENV` (`--python`, `--venv`) also apply to the CPU mode of 10.1. On sm_120 (Blackwell) `setup.py` sets `FLASH_ATTENTION_FORCE_BUILD=TRUE` and `FLASH_ATTN_CUDA_ARCHS`, so flash-attn is compiled for the GPU instead of downloading a prebuilt wheel. evo2 is installed from its git repository at `--evo2-ref` (a branch is checked out at its latest remote state), with torch kept at the CUDA 12.8 build.
+`PYTHON` and `VENV` (`--python`, `--venv`) also apply to the CPU mode of 10.1. evo2 is installed from its git repository at `--evo2-ref` (a branch is checked out at its latest remote state), with torch kept at the CUDA 12.8 build.
 
-Requirements: Linux, Python 3.11 or 3.12 (the CPU core of 10.1 also runs on Python ≥ 3.9), NVIDIA driver for CUDA 12.8 (≥ 570), an 80 GB GPU recommended for 7B. Manual equivalent:
+Requirements: Linux, Python 3.11 or 3.12 (the CPU core of 10.1 also runs on Python ≥ 3.9), an NVIDIA driver for CUDA 12.8 (≥ 570), a large GPU for step 4 (it was set up on an RTX PRO 6000, 96 GB). Manual equivalent:
 
 ```bash
-pip install numpy pandas scipy torch xgboost
-pip install flash-attn==2.8.0.post2 --no-build-isolation
+pip install numpy pandas scipy xgboost
+pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 pip install evo2          # setup.py installs evo2 from git at --evo2-ref instead
 ```
 
@@ -563,11 +575,12 @@ Create an API key at [build.nvidia.com](https://build.nvidia.com) (or run a Nemo
 
 ## 11. Running the pipeline
 
-All commands from `part1_haplograph/`.
+All commands from `part1_haplograph/`. `run_pipeline.py` runs steps 1–6 in order into one output folder (`--out`, default `haplograph/`), writes the full output of each step to `<out>/logs/log-step1` … `log-step6` and prints one line per step; a failing step stops the run and shows the end of its log. Steps whose results exist are skipped (steps 4a and 4b when their model is newer than the graph and its embeddings, with a one-line `skipped` log; an interrupted 4a / 4b continues from `<model>.resume`; step 6 always runs; `--force` redoes steps 2–4b), and `--steps` picks steps, e.g. `--steps 4a,6`. `--chroms` takes chr1 … chr22, and a `--test` folder and a real-data folder are never mixed. The graph folder is named after the chromosomes: `<out>/chr21`, `<out>/chr21_chr22`, `<out>/genome`. The step-by-step commands below run the same steps by hand, in the same folders.
 
 ### 11.1 Self-tests (CPU, seconds)
 
 ```bash
+python run_pipeline.py --test                 # steps 1-6 on synthetic data -> haplograph_test/ (logs in haplograph_test/logs)
 python 1_download_haplograph.py --test        # synthetic haplograph (known block-HMM) + split
 python 2_build_graph.py --test
 python 3_node_embeddings.py --test            # every method (small backbone for evo2_seq)
@@ -582,73 +595,81 @@ Tests (synthetic data, CPU, about a minute; they include the positive controls):
 ### 11.2 Real data on a CPU (chr21, small backbone)
 
 ```bash
+python run_pipeline.py --chroms chr21 --backbone small --device cpu      # steps 1-6 -> haplograph/chr21
+```
+
+Step by step:
+
+```bash
 python 1_download_haplograph.py --chroms chr21 --haplotypes
-python 2_build_graph.py
-G=haplograph/chr21_train_half_A
-python 3_node_embeddings.py --graph-dir $G --device cpu --walks-per-node 2 --walk-length 20 --window 3 --gnn-epochs 50
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --backbone small --small-hidden 256 --small-layers 4 --device cpu
+python 2_build_graph.py --chroms chr21 --out haplograph/chr21
+python 3_node_embeddings.py --graph-dir haplograph/chr21 --device cpu --walks-per-node 2 --walk-length 20 --window 3 --gnn-epochs 50
+python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/chr21 --backbone small --small-hidden 256 --small-layers 4 --device cpu
 python 5_download_gwas.py --trait "^body height$" --label height   # GWAS hits for validation_tasks.txt
-python 6_validate_evo2.py --model $G/small_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt
+python 6_validate_evo2.py --model haplograph/chr21/small_next_gnn.pt --graph-dir haplograph/chr21 --tasks validation_tasks.txt
 ```
 
 This trains the small backbone from scratch: it is the baseline Evo 2 must beat, and shows that the data flows through every step (section 8 has its chr21 results).
 
 ### 11.3 Real data on a GPU (Evo 2)
 
-Start with `--chroms chr21,chr22` in steps 1–2 (`G=haplograph/chr21_chr22_train_half_A`) before the whole genome.
+Start with two chromosomes before the whole genome:
 
 ```bash
 source ~/evo2-env/bin/activate
-python 4a_finetune_evo2_embeddings.py --smoke                     # check the GPU setup first (minutes)
-python 1_download_haplograph.py --haplotypes                      # whole genome, BH_26 split
-python 2_build_graph.py                                           # -> haplograph/genome_train_half_A
-G=haplograph/genome_train_half_A
-python 3_node_embeddings.py --graph-dir $G                        # carrier_svd + node2vec + gnn
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G                    # evo2_next_gnn.pt
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --init random      # evo2-random_next_gnn.pt
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --backbone small   # small_next_gnn.pt
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --objective masked # evo2_masked_gnn.pt
-python 5_download_gwas.py --trait "^body height$" --label height
-python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt
-python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --model $G/evo2-random_next_gnn.pt --model $G/small_next_gnn.pt \
-    --graph-dir $G --task model_comparison                                            # does pretraining help?
-python 6_validate_evo2.py --model $G/evo2_masked_gnn.pt --graph-dir $G --task masked_imputation
+python 4a_finetune_evo2_embeddings.py --smoke             # check the GPU setup first (minutes)
+python run_pipeline.py --chroms chr21,chr22              # steps 1-6 with Evo 2 -> haplograph/chr21_chr22
+python run_pipeline.py                                   # the whole genome -> haplograph/genome
+```
+
+Then the controls and the other models, by hand on the same graph folder:
+
+```bash
+python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --init random      # evo2-random_next_gnn.pt
+python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --backbone small   # small_next_gnn.pt
+python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --objective masked # evo2_masked_gnn.pt
+python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --model haplograph/genome/evo2-random_next_gnn.pt \
+    --model haplograph/genome/small_next_gnn.pt --graph-dir haplograph/genome --task model_comparison   # does pretraining help?
+python 6_validate_evo2.py --model haplograph/genome/evo2_masked_gnn.pt --graph-dir haplograph/genome --task masked_imputation
 ```
 
 Then read the result as in README step 6 ("Reading the result"): the hypothesis needs fine-tuned Evo 2 to beat the HMM and the n-grams (CI excluding 0, at least for common clusters), and both `--init random` and `--backbone small`, with a head whose floor is not the limit.
 
-Phenotypes (simulated on the real haplotypes) and DNA-grounded embeddings:
+Phenotypes (simulated on the real haplotypes; `run_pipeline.py` runs `cis`) and DNA-grounded embeddings:
 
 ```bash
-for t in additive cis null; do
-    python 4b_finetune_evo2_phenotype.py --graph-dir $G --method gnn --simulate $t --init-from $G/evo2_next_gnn.pt
-    python 6_validate_evo2.py --model $G/evo2_pheno_${t}_gnn.pt --graph-dir $G --task phenotype_prediction
+for t in additive null; do
+    python 4b_finetune_evo2_phenotype.py --graph-dir haplograph/genome --method gnn --simulate $t \
+        --init-from haplograph/genome/evo2_next_gnn.pt
+    python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome \
+        --task "phenotype_prediction model=haplograph/genome/evo2_pheno_${t}_gnn.pt"
 done
-python 1_download_haplograph.py --chroms chr21 --sequences       # representative sequences (3.1 GB for chr21)
-python 3_node_embeddings.py --graph-dir haplograph/chr21_train_half_A --method evo2_seq
+python 1_download_haplograph.py --chroms chr21 --haplotypes --sequences   # representative sequences (3.1 GB for chr21)
+python 2_build_graph.py --chroms chr21 --out haplograph/chr21
+python 3_node_embeddings.py --graph-dir haplograph/chr21 --method evo2_seq
 ```
 
-With RAPIDS (in the RAPIDS venv) for steps 2, 3 and 6:
+With RAPIDS (in the RAPIDS venv, see 10.3) for steps 2, 3 and 6:
 
 ```bash
 source ~/rapids-env/bin/activate
-python 2_build_graph.py --lift individual --cudf --chunksize 0    # add --force if the graph already exists
-python 3_node_embeddings.py --graph-dir $G --device cuda --rapids --rapids-fit-rows 300000 --force
+python 2_build_graph.py --lift individual --cudf --chunksize 0 --out haplograph/genome_individual
+python 3_node_embeddings.py --graph-dir haplograph/genome_individual --device cuda --rapids --rapids-fit-rows 300000
 deactivate && source ~/evo2-env/bin/activate      # step 4a in the Evo 2 environment
 ```
 
 With BioNeMo (inside the container, see 10.4):
 
 ```bash
-python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir $G --bionemo --ckpt-dir nemo2_evo2_7b_8k
-python 6_validate_evo2.py --model $G/bionemo_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt
+python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/genome --bionemo --ckpt-dir nemo2_evo2_7b_8k
+python 6_validate_evo2.py --model haplograph/genome/bionemo_next_gnn.pt --graph-dir haplograph/genome --tasks validation_tasks.txt
 ```
 
-With a Nemotron summary of the validation:
+With a Nemotron summary of the validation (needs an NVIDIA NIM API key in `NVIDIA_API_KEY`, see 10.5):
 
 ```bash
-export NVIDIA_API_KEY=nvapi-...
-python 6_validate_evo2.py --model $G/evo2_next_gnn.pt --graph-dir $G --tasks validation_tasks.txt --nemotron-summary
+python 6_validate_evo2.py --model haplograph/genome/evo2_next_gnn.pt --graph-dir haplograph/genome \
+    --tasks validation_tasks.txt --nemotron-summary
 ```
 
 At genome scale, host RAM is the limit in steps 2–3 (see section 8).
