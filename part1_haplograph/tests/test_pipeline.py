@@ -15,13 +15,13 @@ def test_test_run_writes_every_step_log_and_the_report(tmp_path, capsys):
     pipeline.main(["--test", "--out", str(out)])
     for s in STEPS:
         assert (out / "logs" / f"log-step{s}").stat().st_size > 0, s
-    report = (out / "graph" / "validation_small_next_gnn" / "report.md").read_text()
+    report = (out / "chr21_chr22" / "validation_small_next_gnn" / "report.md").read_text()
     for task in ("test_set_performance", "gwas_enrichment", "model_gwas", "junction_strength", "phenotype_prediction"):
         assert f"## {task}" in report, task
     log4a = (out / "logs" / "log-step4a").read_text()
     pipeline.main(["--test", "--out", str(out), "--steps", "4a,6"])          # existing models are not retrained
     assert (out / "logs" / "log-step4a").read_text() == log4a
-    assert "small_next_gnn.pt exists, skipped" in capsys.readouterr().out
+    assert "small_next_gnn.pt is up to date, skipped" in capsys.readouterr().out
 
 
 def test_a_failing_step_stops_the_run_and_points_to_its_log(tmp_path, capsys):

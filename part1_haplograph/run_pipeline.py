@@ -2,22 +2,23 @@
 Run the whole part 1 pipeline (steps 1-6) into one output folder.
 
   step 1    1_download_haplograph.py   haplograph, phased haplotypes, train/test split  -> <out>/raw, splits
-  step 2    2_build_graph.py           haplotype-level co-occurrence graph               -> <out>/graph
-  step 3    3_node_embeddings.py       node embeddings (node2vec, gnn, carrier_svd)       -> <out>/graph
-  step 4a   4a_finetune_evo2_embeddings.py   Evo 2 (or --backbone small) on the haplotypes -> <out>/graph/*.pt
-  step 4b   4b_finetune_evo2_phenotype.py    phenotype model on a simulated cis trait      -> <out>/graph/*.pt
+  step 2    2_build_graph.py           haplotype-level co-occurrence graph               -> <out>/<graph>
+  step 3    3_node_embeddings.py       node embeddings (node2vec, gnn, carrier_svd)       -> <out>/<graph>
+  step 4a   4a_finetune_evo2_embeddings.py   Evo 2 (or --backbone small) on the haplotypes -> <out>/<graph>/*.pt
+  step 4b   4b_finetune_evo2_phenotype.py    phenotype model on a simulated cis trait      -> <out>/<graph>/*.pt
   step 5    5_download_gwas.py         GWAS Catalog hits of one trait                    -> <out>/gwas
-  step 6    6_validate_evo2.py         every validation task (validation_tasks.txt)      -> <out>/graph/validation_*
+  step 6    6_validate_evo2.py         every validation task (validation_tasks.txt)      -> <out>/<graph>/validation_*
+The graph folder is named after the chromosomes: <out>/chr21, <out>/chr21_chr22, <out>/genome (all).
 
 Each step runs as its own process; its full output goes to <out>/logs/log-step1, log-step2, ...
 log-step6, and the screen gets one line per step (the last lines of the log if a step fails, and the
 run stops). Steps whose results exist are not redone: steps 1-3 and 5 check their own outputs, 4a / 4b
-are skipped when their model file exists (--force redoes steps 2-4b).
+are skipped when their model is newer than the graph and its embeddings (--force redoes steps 2-4b).
 
 USAGE (from part1_haplograph/)
-  python run_pipeline.py --test                                   # synthetic data, CPU, ~2 min -> haplograph_test/
-  python run_pipeline.py --chroms chr21 --backbone small --device cpu   # real chr21 on a CPU -> haplograph/
-  python run_pipeline.py                                          # whole genome, Evo 2 on the GPU -> haplograph/
+  python run_pipeline.py --test                                   # synthetic data, CPU, seconds -> haplograph_test/
+  python run_pipeline.py --chroms chr21 --backbone small --device cpu   # real chr21 on a CPU -> haplograph/chr21
+  python run_pipeline.py                                          # whole genome, Evo 2 on the GPU -> haplograph/genome
   python run_pipeline.py --steps 6                                # rerun only the validation
 """
 import argparse
@@ -138,7 +139,7 @@ def main(argv=None):
     out = Path(args.out or ("haplograph_test" if args.test else "haplograph")).resolve()
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    graph = out / "graph"
+    graph = out / (args.chroms.replace(",", "_") if args.chroms else "genome")
     py, run = sys.executable, Runner(logs)
     script = lambda name: HERE / f"{name}.py"
     chroms = ["--chroms", args.chroms] if args.chroms else []
@@ -169,8 +170,10 @@ def main(argv=None):
              f"fine-tune {args.backbone} on a simulated phenotype")):
         if name not in steps:
             continue
-        if model.exists() and not args.force:
-            say(f"step {name}: {model.name} exists, skipped (--force retrains it)")
+        inputs = [graph / "graph_info.json", graph / f"node_emb_{args.method}.npy"] + ([model_4a] if name == "4b" else [])
+        if model.exists() and not args.force and all(model.stat().st_mtime > f.stat().st_mtime
+                                                      for f in inputs if f.exists()):
+            say(f"step {name}: {model.name} is up to date, skipped (--force retrains it)")
             continue
         run.step(name, what, [[py, *cmd, "--graph-dir", graph, "--method", args.method, *backbone]])
     gwas = out / "gwas" / f"{args.label}.tsv"
