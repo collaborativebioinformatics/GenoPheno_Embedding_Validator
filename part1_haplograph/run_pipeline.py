@@ -13,7 +13,9 @@ The graph folder is named after the chromosomes: <out>/chr21, <out>/chr21_chr22,
 Each step runs as its own process; its full output goes to <out>/logs/log-step1, log-step2, ...
 log-step6, and the screen gets one line per step (the last lines of the log if a step fails, and the
 run stops). Steps whose results exist are not redone: steps 1-3 and 5 check their own outputs, 4a / 4b
-are skipped when their model is newer than the graph and its embeddings (--force redoes steps 2-4b).
+are skipped when their model is newer than the graph and its embeddings, and continue an interrupted
+run (<model>.resume) with --resume (--force redoes steps 2-4b). Synthetic (--test) and real data are
+never written to the same folder.
 
 USAGE (from part1_haplograph/)
   python run_pipeline.py --test                                   # synthetic data, CPU, seconds -> haplograph_test/
@@ -23,6 +25,7 @@ USAGE (from part1_haplograph/)
 """
 import argparse
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -60,7 +63,8 @@ class Runner:
             for cmd in cmds:
                 f.write(f"$ {' '.join(shlex.quote(str(c)) for c in cmd)}\n")
                 f.flush()
-                code = subprocess.run([str(c) for c in cmd], stdout=f, stderr=subprocess.STDOUT, cwd=HERE).returncode
+                code = subprocess.run([str(c) for c in cmd], stdout=f, stderr=subprocess.STDOUT, cwd=HERE,
+                                      env={**os.environ, "PYTHONUNBUFFERED": "1"}).returncode   # live logs
                 if code:
                     f.close()
                     tail = log.read_text().splitlines()[-25:]
@@ -69,15 +73,22 @@ class Runner:
         say(f"step {name}: done in {time.time() - t0:.0f} s (log: {log})")
 
 
+def check_folder(out, test):
+    """Synthetic (--test) and real data never share an output folder."""
+    raw = out / "raw"
+    synthetic = (raw / "synthetic_truth.npz").exists()
+    if test and raw.exists() and not synthetic:
+        fail(f"{raw} holds real data; --test needs its own --out folder")
+    if not test and synthetic:
+        fail(f"{raw} holds the synthetic data of a --test run; use another --out folder for real data")
+
+
 def test_inputs(out):
     """--test: a synthetic haplograph (the server's layout) in <out>/raw, written once."""
     sys.path.insert(0, str(HERE))
     from haplo_common import make_synthetic_haplograph
-    raw = out / "raw"
-    if raw.exists() and not (raw / "synthetic_truth.npz").exists():
-        fail(f"{raw} holds real data; --test needs its own --out folder")
-    if not raw.exists():
-        make_synthetic_haplograph(raw, ("chr21", "chr22"), n_ind=60)
+    if not (out / "raw").exists():
+        make_synthetic_haplograph(out / "raw", ("chr21", "chr22"), n_ind=60)
 
 
 def test_gwas_and_map(out, graph):
@@ -85,6 +96,8 @@ def test_gwas_and_map(out, graph):
     import importlib
     import pandas as pd
     sys.path.insert(0, str(HERE))
+    if not (graph / "nodes.csv.gz").exists():
+        fail(f"no graph in {graph}: run steps 1 and 2 first")
     reg = pd.read_csv(graph / "nodes.csv.gz", usecols=["chrom", "start", "end"]).drop_duplicates()
     r = reg[reg["chrom"] == "chr21"].assign(n=lambda d: d["end"] - d["start"]).sort_values("n").iloc[-1]
     mid = int(r.start + r.end) // 2
@@ -99,16 +112,20 @@ def test_gwas_and_map(out, graph):
 
 
 def tasks_file(out, gwas, model_4b, args, gmap=None):
-    """<out>/validation_tasks.txt: validation_tasks.txt with this run's GWAS file, plus phenotype_prediction."""
+    """<out>/validation_tasks.txt: validation_tasks.txt with this run's GWAS file and label, plus
+    phenotype_prediction for the step-4b model; with --test, settings for the small synthetic data."""
     text = (HERE / "validation_tasks.txt").read_text()
-    old = "gwas=haplograph/gwas/height.tsv"
-    assert old in text, "validation_tasks.txt changed: update run_pipeline.tasks_file"
-    text = text.replace(old, f"gwas={shlex.quote(str(gwas))}").replace("label=height", f"label={args.label}")
+    edits = [("gwas=haplograph/gwas/height.tsv", f"gwas={shlex.quote(str(gwas))}"),
+             ("label=height", f"label={shlex.quote(args.label)}")]
     if args.test:                                                 # small data: fewer examples and draws
-        text = (text.replace("max_examples=500 train_examples=200", "max_examples=60 train_examples=20")
-                .replace("min_support=5 min_expected=5 pairs=50000", "min_support=3 min_expected=1 pairs=5000")
-                .replace("clump=auto", "clump=500").replace("pvalue=5e-8\n", "pvalue=5e-8 clump=500\n")
-                .replace("junction_strength", f"junction_strength genetic_map={shlex.quote(str(gmap))}"))
+        edits += [("max_examples=500 train_examples=200", "max_examples=60 train_examples=20"),
+                  ("min_support=5 min_expected=5 pairs=50000", "min_support=3 min_expected=1 pairs=5000"),
+                  ("clump=auto", "clump=500"), ("pvalue=5e-8\n", "pvalue=5e-8 clump=500\n"),
+                  ("\njunction_strength", f"\njunction_strength genetic_map={shlex.quote(str(gmap))}")]
+    for old, new in edits:
+        if old not in text:
+            fail(f"validation_tasks.txt no longer contains {old.strip()!r}: update run_pipeline.tasks_file")
+        text = text.replace(old, new)
     if model_4b:
         text += f"\n# 7. the step-4b phenotype model\nphenotype_prediction model={shlex.quote(str(model_4b))}\n"
     path = out / "validation_tasks.txt"
@@ -132,14 +149,27 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="redo steps 2-4b even if their results exist")
     args = ap.parse_args(argv)
     steps = args.steps.split(",")
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", args.label):
+        fail(f"--label {args.label!r}: use letters, digits, '.', '_' and '-' only (it is a file name)")
     if set(steps) - set(STEPS):
         fail(f"--steps: unknown step(s) {sorted(set(steps) - set(STEPS))}; choose from {','.join(STEPS)}")
     if args.test:
+        if args.chroms or args.backbone != "evo2" or args.device:
+            say("--test uses chr21,chr22, the small backbone and the CPU (--chroms, --backbone, --device ignored)")
         args.backbone, args.device, args.chroms = "small", "cpu", "chr21,chr22"
+    sys.path.insert(0, str(HERE))
+    from haplo_common import ALL_CHROMS, chrom_key, parse_chroms
+    names = sorted(parse_chroms(args.chroms) or [], key=chrom_key)       # chr22,21 -> chr21,chr22
+    if set(names) - set(ALL_CHROMS):
+        fail(f"--chroms: unknown chromosome(s) {sorted(set(names) - set(ALL_CHROMS))}; use chr1 ... chr22")
+    args.chroms = ",".join(names) or None
     out = Path(args.out or ("haplograph_test" if args.test else "haplograph")).resolve()
+    check_folder(out, args.test)
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    graph = out / (args.chroms.replace(",", "_") if args.chroms else "genome")
+    for s in steps:                                       # every log of this run describes this run
+        (logs / f"log-step{s}").unlink(missing_ok=True)
+    graph = out / ("_".join(names) or "genome")
     py, run = sys.executable, Runner(logs)
     script = lambda name: HERE / f"{name}.py"
     chroms = ["--chroms", args.chroms] if args.chroms else []
@@ -171,11 +201,13 @@ def main(argv=None):
         if name not in steps:
             continue
         inputs = [graph / "graph_info.json", graph / f"node_emb_{args.method}.npy"] + ([model_4a] if name == "4b" else [])
-        if model.exists() and not args.force and all(model.stat().st_mtime > f.stat().st_mtime
-                                                      for f in inputs if f.exists()):
+        newer = lambda p: p.exists() and all(f.exists() and p.stat().st_mtime > f.stat().st_mtime for f in inputs)
+        if newer(model) and not args.force:
             say(f"step {name}: {model.name} is up to date, skipped (--force retrains it)")
+            (logs / f"log-step{name}").write_text(f"skipped: {model} is newer than the graph and its embeddings\n")
             continue
-        run.step(name, what, [[py, *cmd, "--graph-dir", graph, "--method", args.method, *backbone]])
+        resume = ["--resume"] if newer(Path(f"{model}.resume")) and not args.force else []   # an interrupted run
+        run.step(name, what, [[py, *cmd, "--graph-dir", graph, "--method", args.method, *backbone, *resume]])
     gwas = out / "gwas" / f"{args.label}.tsv"
     catalog, gmap = test_gwas_and_map(out, graph) if args.test and {"5", "6"} & set(steps) else (None, None)
     if "5" in steps:
