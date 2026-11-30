@@ -77,17 +77,17 @@ def simulate(graph_dir, kind, h2, n_causal, seed):
             g += beta * ((H[0::2, b] == c).astype(float) + (H[1::2, b] == c))
             causal.append({"haploblocks": [str(blocks[b])], "clusters": [int(c)], "effect": float(beta)})
     elif kind == "cis":
-        pairs = []
+        n_nodes, pairs = int(H.max()) + 1, []                          # pair key a * n_nodes + c, in int64
         for b in range(H.shape[1] - 1):
             if bchrom[b] != bchrom[b + 1]:
                 continue
-            key, cnt = np.unique(H[tr_rows, b].astype(np.int64) * (H.max() + 1) + H[tr_rows, b + 1], return_counts=True)
+            key, cnt = np.unique(H[tr_rows, b].astype(np.int64) * n_nodes + H[tr_rows, b + 1], return_counts=True)
             good = key[(cnt / len(tr_rows) >= 0.05) & (cnt / len(tr_rows) <= 0.5)]
             if len(good):
                 pairs.append((b, rng.choice(good)))
         for j in rng.choice(len(pairs), min(n_causal, len(pairs)), replace=False):
             b, key = pairs[j]
-            a, c = divmod(int(key), H.max() + 1)
+            a, c = divmod(int(key), n_nodes)
             beta = rng.normal()
             cis = (H[:, b] == a) & (H[:, b + 1] == c)                    # per haplotype
             g += beta * (cis[0::2].astype(float) + cis[1::2])
