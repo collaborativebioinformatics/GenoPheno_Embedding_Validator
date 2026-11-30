@@ -240,6 +240,43 @@ def test_backbone_fingerprint_follows_weights_and_ignores_extra_state():
     assert backbone_fingerprint(a) != f
 
 
+def test_evo2_imports_when_flash_attn_is_not_installed(monkeypatch, tmp_path):
+    """vortex (vtx 1.1) imports flash-attn's CUDA extension whenever evo2 is imported ("No module named
+    flash_attn_2_cuda"); without flash-attn that import must succeed and a call into it be a clear error."""
+    import sys
+    import evo2_model
+    (tmp_path / "vortex_like.py").write_text("import flash_attn_2_cuda as gpu\n\ndef attn():\n    return gpu.fwd()\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in ("flash_attn", "flash_attn_2_cuda", "vortex_like"):
+        monkeypatch.setitem(sys.modules, name, None)                # removed again after the test
+    del sys.modules["flash_attn_2_cuda"], sys.modules["vortex_like"]
+    assert evo2_model.flash_attn_installed() is False
+    import vortex_like
+    with pytest.raises(AttributeError, match="flash-attn is not installed"):
+        vortex_like.attn()
+
+
+def test_flash_attn_stays_off_after_a_broken_flash_attn_install(tmp_path):
+    """A broken flash-attn (CUDA extension fails to load, e.g. an ABI mismatch) counts as not installed. Once
+    flash_attn_installed() has registered its stand-in, `import flash_attn` must not start to succeed against
+    it: 6_validate_evo2.py loads Evo 2 more than once per process (one model per checkpoint)."""
+    import os
+    import subprocess
+    import sys
+    from conftest import PART1
+    pkg = tmp_path / "flash_attn"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from flash_attn.flash_attn_interface import flash_attn_func\n")
+    (pkg / "flash_attn_interface.py").write_text("import flash_attn_2_cuda as gpu\n\ndef flash_attn_func(*a):\n"
+                                                 "    return gpu.fwd(*a)\n")
+    (tmp_path / "flash_attn_2_cuda.py").write_text("raise ImportError('flash_attn_2_cuda.so: undefined symbol')\n")
+    code = "import evo2_model\nprint(evo2_model.flash_attn_installed(), evo2_model.flash_attn_installed())"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path,
+                       env={**os.environ, "PYTHONPATH": f"{tmp_path}{os.pathsep}{PART1}"})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == ["False", "False"]
+
+
 def test_evo2_is_built_without_flash_attn_when_it_is_not_installed(monkeypatch):
     """load_evo2 turns use_flash_attn off in the config evo2 passes to StripedHyena (vortex then uses
     PyTorch's scaled_dot_product_attention), and restores evo2's own builder afterwards."""
@@ -263,6 +300,7 @@ def test_evo2_is_built_without_flash_attn_when_it_is_not_installed(monkeypatch):
     monkeypatch.setitem(sys.modules, "evo2", pkg)
     monkeypatch.setitem(sys.modules, "evo2.models", models)
     monkeypatch.setitem(sys.modules, "flash_attn", None)            # import flash_attn -> ImportError
+    monkeypatch.setitem(sys.modules, "flash_attn_2_cuda", None)     # removed again after the test
     assert evo2_model.load_evo2("evo2_7b_base").model == "net" and built["flash"] is False
     assert models.StripedHyena is striped_hyena
     del models.StripedHyena                                          # a future evo2 that builds it otherwise

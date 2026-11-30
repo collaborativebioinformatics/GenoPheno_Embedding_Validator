@@ -52,7 +52,12 @@ For more see: [haploblocks.org](haploblocks.org)
 
 # Part 1: Haplograph → embeddings → fine-tuning Evo 2
 
-All part 1 scripts are in [`part1_haplograph/`](part1_haplograph/). **Run the commands below from inside that folder** (`cd part1_haplograph`). [DOCUMENTATION.md](DOCUMENTATION.md) lists every option and output format.
+All part 1 scripts are in [`part1_haplograph/`](part1_haplograph/). **Run the commands below from inside that folder**. [DOCUMENTATION.md](DOCUMENTATION.md) lists every option and output format.
+
+```
+git clone https://github.com/collaborativebioinformatics/GenoPheno_Embedding_Validator.git
+cd GenoPheno_Embedding_Validator
+```
 
 ## Pipeline overview
 
@@ -77,16 +82,7 @@ Every script has a `--test` flag that runs it on a small synthetic haplograph (d
 
 ## Quick start
 
-From the repository root, on any computer (CPU only):
-
-```bash
-cd part1_haplograph
-python setup.py                                                       # CPU dependencies; log: haplograph/logs/log-setup
-python run_pipeline.py --test                                         # steps 1-6 on synthetic data, seconds -> haplograph_test/
-python run_pipeline.py --chroms chr21 --backbone small --device cpu   # steps 1-6 on real chr21 -> haplograph/
-```
-
-On a Linux machine with an NVIDIA GPU (Evo 2), from the repository root:
+### Setup on a Linux-based machine with GPU:
 
 ```bash
 cd part1_haplograph
@@ -96,7 +92,16 @@ python run_pipeline.py --chroms chr21,chr22             # steps 1-6 with Evo 2 o
 python run_pipeline.py                                  # the whole genome -> haplograph/
 ```
 
-Everything goes into one output folder (`--out`, default `haplograph/`): the downloads (`raw/`, `splits/`), one graph folder per chromosome selection (`chr21/`, `chr21_chr22/`, `genome/`) with its embeddings, models and validation report (`validation_<model>/report.md`), the GWAS hits (`gwas/`) and the logs (`logs/log-setup`, `logs/log-step1` … `logs/log-step6`, the full output of each step). Rerunning skips the steps whose results already exist (step 6, the validation, always runs again) and continues an interrupted fine-tuning; `--steps 4a,6` runs only those steps. A full chr21 run on a laptop CPU takes about 16 minutes. The commands in the step sections below run the same steps one at a time (on chr21, then on the whole genome), in the same folders.
+### Setup with CPU only:
+
+```bash
+cd part1_haplograph
+python setup.py                                                       # CPU dependencies; log: haplograph/logs/log-setup
+python run_pipeline.py --test                                         # steps 1-6 on synthetic data, seconds -> haplograph_test/
+python run_pipeline.py --chroms chr21 --backbone small --device cpu   # steps 1-6 on real chr21 -> haplograph/
+```
+
+Everything goes into one output folder (`--out`, default `haplograph/`): the downloads (`raw/`, `splits/`), one graph folder per chromosome selection (`chr21/`, `chr21_chr22/`, `genome/`) with its embeddings, models and validation report (`validation_<model>/report.md`), the GWAS hits (`gwas/`) and the logs (`logs/`, one log file per step). Rerunning skips the steps whose results already exist (step 6, the validation, always runs again) and continues an interrupted fine-tuning; `--steps 4a,6` runs only those steps. A full chr21 run on a laptop CPU takes about 16 minutes. The commands in the step sections below run the same steps one at a time (on chr21, then on the whole genome), in the same folders.
 
 ## Dependencies
 
