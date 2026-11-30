@@ -243,7 +243,6 @@ def test_backbone_fingerprint_follows_weights_and_ignores_extra_state():
 def test_evo2_is_built_without_flash_attn_when_it_is_not_installed(monkeypatch):
     """load_evo2 turns use_flash_attn off in the config evo2 passes to StripedHyena (vortex then uses
     PyTorch's scaled_dot_product_attention), and restores evo2's own builder afterwards."""
-    import importlib.util
     import sys
     import types
     import evo2_model
@@ -263,7 +262,54 @@ def test_evo2_is_built_without_flash_attn_when_it_is_not_installed(monkeypatch):
     pkg.models = models
     monkeypatch.setitem(sys.modules, "evo2", pkg)
     monkeypatch.setitem(sys.modules, "evo2.models", models)
-    find = importlib.util.find_spec
-    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None if n == "flash_attn" else find(n, *a))
+    monkeypatch.setitem(sys.modules, "flash_attn", None)            # import flash_attn -> ImportError
     assert evo2_model.load_evo2("evo2_7b_base").model == "net" and built["flash"] is False
     assert models.StripedHyena is striped_hyena
+    del models.StripedHyena                                          # a future evo2 that builds it otherwise
+    with pytest.raises(SystemExit, match="load_evo2"):
+        evo2_model.load_evo2("evo2_7b_base")
+
+
+def test_cis_simulation_with_more_node_pairs_than_int32(graph_copy):
+    """On real chromosomes the pair key (node a x number of nodes + node c) exceeds 2^31 (chr21:
+    ~2e10); node indices are int32, so the arithmetic must not stay in int32."""
+    h = dict(np.load(graph_copy / "haplotypes.npz"))
+    h["node"] = (h["node"] + 100_000).astype(np.int32)              # keys ~ 1e10 > 2^31
+    np.savez(graph_copy / "haplotypes.npz", **h)
+    script("4b_finetune_evo2_phenotype").simulate(str(graph_copy), "cis", 0.5, 2, 0)
+    key = json.loads((graph_copy / "phenotypes" / "cis_answer.json").read_text())["causal"][0]
+    assert all(c >= 100_000 for c in key["clusters"])
+
+
+def test_dna_accuracy_compares_each_prediction_with_the_next_nucleotide(monkeypatch, tmp_path):
+    """A model whose logits at t point at token t+1 scores 1; one that repeats token t scores ~chance;
+    the read-out hook stops forward passes again afterwards, also after an error."""
+    import sys
+    import types
+    from evo2_model import Evo2Runner, StopForward
+    (tmp_path / "test" / "data").mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    seqs = ["".join(rng.choice(list("ACGT"), 200)) for _ in range(3)]
+    (tmp_path / "test" / "data" / "prompts.csv").write_text("Sequence,Name\n" + "".join(f"{q},x\n" for q in seqs))
+    pkg = types.ModuleType("evo2")
+    pkg.__file__ = str(tmp_path / "__init__.py")
+    monkeypatch.setitem(sys.modules, "evo2", pkg)
+    r = Evo2Runner.__new__(Evo2Runner)
+    r.torch, r.dev, r.state = torch, torch.device("cpu"), {}
+    r.evo = types.SimpleNamespace(tokenizer=types.SimpleNamespace(tokenize=lambda q: [ord(ch) for ch in q]))
+
+    def net(shift):
+        def forward(ids):
+            assert r.state.get("full")
+            tgt = torch.roll(ids[0], -shift).long()
+            return (torch.nn.functional.one_hot(tgt, 256).float()[None],)
+        return forward
+    r.net = net(1)
+    assert r.dna_accuracy() == 1.0
+    r.net = net(0)
+    assert r.dna_accuracy() < 0.4
+    r.net = lambda ids: 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        r.dna_accuracy()
+    with pytest.raises(StopForward):
+        r._layer_hook(None, None, torch.zeros(1))

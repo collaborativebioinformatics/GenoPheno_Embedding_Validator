@@ -156,7 +156,9 @@ def check_gpu(args):
         raise SetupError(f"{args.python} not found\n  hint: install Python 3.12, or pass --python python3.11")
     smi = run(["nvidia-smi"], "reading the NVIDIA driver version", args, probe=True)
     m = re.search(r"CUDA Version:\s*([\d.]+)", smi)
-    if m and tuple(map(int, m[1].split("."))) < (12, 8):
+    if not m:
+        log("warning: nvidia-smi does not report a CUDA version; the driver must support CUDA 12.8 (>= 570)")
+    elif tuple(map(int, m[1].split("."))) < (12, 8):
         raise SetupError(f"the driver supports CUDA {m[1]}, Evo 2's torch build needs 12.8\n"
                          "  hint: update the NVIDIA driver to >= 570")
     cap = run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"], "detecting the GPU", args,
@@ -211,8 +213,9 @@ def main(argv=None):
     ap.add_argument("--evo2-ref", default=e("EVO2_REF", "main"), help="evo2 tag / commit (a release tag is reproducible)")
     ap.add_argument("--skip-evo2-test", action="store_true", default=e("SKIP_EVO2_TEST") == "1",
                     help="skip the final check on the GPU (it downloads the 7B weights, ~15 GB)")
-    ap.add_argument("--log-dir", default="haplograph/logs", help="log-setup is written here (default haplograph/logs, "
-                                                                 "the logs folder of run_pipeline.py's default --out)")
+    ap.add_argument("--log-dir", default="haplograph/logs", help="log-setup is written here, relative to the current folder "
+                                                                 "(default haplograph/logs: the logs folder of "
+                                                                 "run_pipeline.py's default --out)")
     ap.add_argument("--dry-run", action="store_true", help="print the commands without running them")
     ap.add_argument("--verbose", action="store_true", help="show the full output of every command")
     args = ap.parse_args(argv)

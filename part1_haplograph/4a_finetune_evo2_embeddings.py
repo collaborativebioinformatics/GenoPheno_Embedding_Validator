@@ -104,6 +104,9 @@ def smoke(args):
         if args.init == "pretrained" and acc < 0.4:
             die(f"smoke: Evo 2 predicts the next nucleotide of its own test sequences with accuracy {acc} (chance "
                 "~0.3): the weights or the attention backend are broken")
+        if args.init == "pretrained" and acc < 0.7:
+            log(f"  warning: next-nucleotide accuracy {acc} is low for Evo 2 7B on its own test sequences; check the "
+                "attention backend (log line 'attention:') and the weights")
     log("smoke: " + json.dumps({"max_len": args.max_len, **report}))
     return report
 

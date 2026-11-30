@@ -24,6 +24,7 @@ import hashlib
 import os
 import re
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -254,22 +255,33 @@ def convert_inference_tensors(net):
 def load_evo2(name):
     """evo2.Evo2(name). Without flash-attn installed, Evo 2 is built with vortex's PyTorch attention
     (scaled_dot_product_attention), the same computation without the flash-attn build."""
-    import importlib.util
     try:
         import evo2.models as evo2_models                     # VERSION-SENSITIVE: evo2 builds StripedHyena(config)
     except ImportError as e:
         die(f"could not import evo2 ({e}); install it with: python setup.py --evo2 (see DOCUMENTATION.md)")
-    build = evo2_models.StripedHyena
-    flash = importlib.util.find_spec("flash_attn") is not None
+    build = getattr(evo2_models, "StripedHyena", None)
+    if build is None:
+        die("this evo2 version no longer builds its model with evo2.models.StripedHyena: update load_evo2() in "
+            "evo2_model.py, or install flash-attn")
+    try:
+        import flash_attn  # noqa: F401
+        flash = True
+    except Exception:                                     # not installed, or a broken build (ABI mismatch)
+        flash = False
+    seen = []
 
     def no_flash(config):
         config.use_flash_attn = False
+        seen.append(config)
         return build(config)
     evo2_models.StripedHyena = build if flash else no_flash
     try:
         evo = evo2_models.Evo2(name)
     finally:
         evo2_models.StripedHyena = build
+    if not flash and not seen:
+        die("evo2 did not build its model through evo2.models.StripedHyena, so flash-attn could not be turned off: "
+            "update load_evo2() in evo2_model.py, or install flash-attn")
     log(f"  attention: {'flash-attn' if flash else 'PyTorch scaled_dot_product_attention (flash-attn not installed)'}")
     return evo
 
@@ -342,11 +354,14 @@ class Evo2Runner:
         model on the evo2 package's own test sequences: near chance (~0.3) means broken weights or a
         broken attention backend. Replaces evo2's generation test, which needs flash-attn."""
         import csv
-        import io
-        import pkgutil
+        import evo2
         torch = self.torch
-        seqs = [r["Sequence"] for r in csv.DictReader(io.StringIO(
-            pkgutil.get_data("evo2.test", "data/prompts.csv").decode()))]     # VERSION-SENSITIVE
+        f = Path(evo2.__file__).parent / "test" / "data" / "prompts.csv"           # VERSION-SENSITIVE
+        rows = list(csv.DictReader(open(f))) if f.exists() else []
+        if not rows or "Sequence" not in rows[0]:
+            die(f"{f}: not found or without a 'Sequence' column (this evo2 version does not ship its test "
+                "prompts); skip this check with setup.py --skip-evo2-test")
+        seqs = [r["Sequence"] for r in rows]
         hits = total = 0
         self.state["full"] = True
         try:
@@ -355,9 +370,9 @@ class Evo2Runner:
                     ids = torch.tensor(self.evo.tokenizer.tokenize(s), dtype=torch.int, device=self.dev)[None]
                     out = self.net(ids)
                     pred = (out[0] if isinstance(out, tuple) else out)[0, :-1].argmax(-1)
-                    half = len(s) // 2
+                    half = ids.shape[1] // 2
                     hits += int((pred[half:] == ids[0, 1:][half:]).sum())
-                    total += len(s) - 1 - half
+                    total += ids.shape[1] - 1 - half
         finally:
             self.state["full"] = False
         return hits / max(total, 1)
@@ -1026,7 +1041,10 @@ def fit(args, blocks, new_params, n_examples, example_loss, evaluate, describe, 
         die("no training examples")
     st = {"step": 0, "epoch": 0, "done": 0, "history": [], "best": None, "best_step": 0}
     if getattr(args, "resume", False) and resume_path and os.path.exists(resume_path):
-        r = torch.load(resume_path, map_location="cpu", weights_only=True)
+        try:
+            r = torch.load(resume_path, map_location="cpu", weights_only=True)
+        except Exception as e:
+            die(f"{resume_path} cannot be read ({type(e).__name__}); delete it to start this step afresh")
         if r["settings"] != settings:
             die(f"{resume_path} was written with other settings; rerun without --resume (or with the same settings)")
         restore(r["params"])
@@ -1053,7 +1071,8 @@ def fit(args, blocks, new_params, n_examples, example_loss, evaluate, describe, 
         if resume_path:
             torch.save({"params": snapshot(), "best_params": best_params, "optimizer": opt.state_dict(),
                         "before": before, "settings": settings,
-                        "rng": rng.bit_generator.state if rng is not None else None, **st}, resume_path)
+                        "rng": rng.bit_generator.state if rng is not None else None, **st}, resume_path + ".part")
+            os.replace(resume_path + ".part", resume_path)     # atomic: a kill never leaves half a file
 
     for epoch in range(st["epoch"], args.epochs):
         order = np.random.default_rng([args.seed, epoch]).permutation(n_examples)
