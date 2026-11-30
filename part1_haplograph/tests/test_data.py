@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from conftest import script, synthetic_workdir
+from conftest import STEP3_FAST, STEP4_FAST, script, synthetic_workdir
 from haplo_common import make_synthetic_haplograph, read_graph_individuals, write_individual_list
 
 
@@ -60,6 +60,28 @@ def test_mismatching_haplotypes_stop_the_build(tmp_path):
     t.to_csv(f, compression="gzip")
     with pytest.raises(SystemExit, match="do not reproduce the carriers"):
         script("2_build_graph").main(["--workdir", str(tmp_path), "--force"])
+
+
+def test_a_haploblock_where_the_sources_disagree_is_left_out(tmp_path):
+    """One haploblock whose hash clusters are not the haplograph's (like chr6:31,480,875-31,603,888 on
+    the server: 7 nodes, 625 hash clusters) is left out and recorded; steps 2-4a run on the rest."""
+    wd = tmp_path / "wd"
+    make_synthetic_haplograph(wd / "raw", ("chr21",), n_ind=40, n_regions=150, seed=0)
+    f = sorted((wd / "raw" / "chr21" / "haplotype_hashes").iterdir())[5]
+    df = pd.read_csv(f, sep="\t", dtype=str)
+    df["HASH"] = df["HASH"].str[:-20] + format(999, "020b")
+    df.to_csv(f, sep="\t", index=False)
+    region = "chr21_" + f.name.split("_individual_hashes_")[1][:-4]
+    script("1_download_haplograph").main(["--workdir", str(wd), "--chroms", "chr21", "--no-verify",
+                                          "--split", "random", "--haplotypes"])
+    assert pd.read_csv(wd / "raw" / "chr21" / "haplotypes_skipped.tsv", sep="\t")["region"].tolist() == [region]
+    script("2_build_graph").main(["--workdir", str(wd)])
+    G = next(wd.glob("*/graph_info.json")).parent
+    blocks = np.load(G / "haplotypes.npz")["blocks"]
+    assert region not in blocks and len(blocks) == 149
+    script("3_node_embeddings").main(["--graph-dir", str(G)] + STEP3_FAST)
+    script("4a_finetune_evo2_embeddings").main(["--graph-dir", str(G), "--out", str(tmp_path / "m.pt")] + STEP4_FAST)
+    assert (tmp_path / "m.pt").exists()
 
 
 def test_step1_writes_populations_and_keeps_families_together(tmp_path):

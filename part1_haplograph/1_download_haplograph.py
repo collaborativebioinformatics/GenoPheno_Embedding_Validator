@@ -43,7 +43,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from haplo_common import (ALL_CHROMS, BASE_URL, BH26_SPLITS, EDGE_FILE, HASHES_URL, PEDIGREE_URL, REGION_RE,
+from haplo_common import (ALL_CHROMS, BASE_URL, BH26_SPLITS, EDGE_FILE, HASHES_URL, MAX_SKIPPED, PEDIGREE_URL,
+                          REGION_RE,
                           SEQUENCES_URL, die,
                           download, log, make_synthetic_haplograph, parse_chroms, read_individual_list, set_id,
                           test_workdir, url_cache_path, write_individual_list)
@@ -107,7 +108,9 @@ def fetch_haplotypes(workdir, chrom, url=HASHES_URL, jobs=8, verify=True):
     """--haplotypes: per haploblock of nodes.csv.gz, download <chrom>_individual_hashes_<region>.tsv
     (one row per haplotype, <sample>_<chrom>_region_<region>_hap<0/1>; the last 20 bits of HASH are
     the cluster index, node <region>_cluster<index + 1>), check that every haplotype of every
-    individual has exactly one cluster that exists in the haplograph, and write
+    individual has exactly one cluster that exists in the haplograph (a haploblock where the hash clusters
+    are not the haplograph's is left out and listed in raw/<chrom>/haplotypes_skipped.tsv; more than
+    MAX_SKIPPED of them stops), and write
     raw/<chrom>/haplotypes.csv.gz. Files downloaded here are checked against <url>/all_chr_tsv_webserver.md5
     (unless verify=False). The per-block files are removed once the table is written."""
     raw = Path(workdir) / "raw" / chrom
@@ -137,7 +140,7 @@ def fetch_haplotypes(workdir, chrom, url=HASHES_URL, jobs=8, verify=True):
                 die(f"checksum mismatch for {parts / n} (got {got}, expected {sums[n]}); the file was deleted, "
                     "run again to re-download it")
     rows = [f"{x}_hap{h}" for x in individuals for h in (0, 1)]
-    cols = {}
+    cols, skipped = {}, []
     for region, path in zip(regions, files):
         df = pd.read_csv(path, sep="\t", dtype=str)
         parsed = df["INDIVIDUAL"].str.extract(r"^(?P<sample>[^_]+)_.*_hap(?P<hap>[01])$")
@@ -153,9 +156,17 @@ def fetch_haplotypes(workdir, chrom, url=HASHES_URL, jobs=8, verify=True):
             die(f"{path}: {int(col.isna().sum())} haplotypes of haplograph individuals are missing "
                 f"(e.g. {col.index[col.isna()][:3].tolist()})")
         bad = [f"{region}_cluster{n}" for n in col.unique() if f"{region}_cluster{n}" not in known]
-        if bad:
-            die(f"{path}: clusters not in nodes.csv.gz (e.g. {bad[:3]}); the two sources disagree")
+        if bad:                                          # the haplograph and the hashes disagree here
+            skipped.append(f"{region}\t{len(bad)} hash clusters not in nodes.csv.gz (e.g. {bad[0]})")
+            continue
         cols[region] = col.astype(np.int32).to_numpy()
+    if len(skipped) > MAX_SKIPPED * len(regions):
+        die(f"{chrom}: {len(skipped)} of {len(regions)} haploblocks have hash clusters that are not in nodes.csv.gz "
+            f"(e.g. {skipped[0]}); check --hashes-url")
+    if skipped:
+        (raw / "haplotypes_skipped.tsv").write_text("region\treason\n" + "\n".join(skipped) + "\n")
+        log(f"  warning: {chrom}: {len(skipped)} haploblock(s) left out, the hash clusters do not match the "
+            f"haplograph's: {', '.join(s.split(chr(9))[0] for s in skipped[:5])} (raw/{chrom}/haplotypes_skipped.tsv)")
     tmp = out.with_name(out.name + ".part")
     pd.DataFrame(cols, index=pd.Index(rows, name="haplotype")).to_csv(tmp, compression="gzip")
     os.replace(tmp, out)

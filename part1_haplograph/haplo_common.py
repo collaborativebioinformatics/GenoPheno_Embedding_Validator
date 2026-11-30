@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 BASE_URL = "https://data.haploblocks.org/haplograph/1000G"
+MAX_SKIPPED = 0.01   # share of haploblocks steps 1-2 may leave out where the two upstream sources disagree
 HASHES_URL = "https://data.haploblocks.org/haploblock_hashes/1000G"      # per-haplotype cluster of every block
 SEQUENCES_URL = "https://data.haploblocks.org/haploblock_sequences/1000G"  # representative sequence per cluster
 BH26_SPLITS = "https://data.haploblocks.org/BH_26/splits"

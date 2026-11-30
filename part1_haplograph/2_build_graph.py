@@ -64,7 +64,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-from haplo_common import (ALL_CHROMS, EDGE_FILE, REGION_RE, chrom_key, die, load_sample_map, log,
+from haplo_common import (ALL_CHROMS, EDGE_FILE, MAX_SKIPPED, REGION_RE, chrom_key, die, load_sample_map, log,
                           parse_chroms, read_individual_list, set_id,
                           test_workdir)
 
@@ -179,8 +179,9 @@ def read_edges(edges_path, ids, support, n_ind, min_lift, chunksize, packed=None
 
 def read_haplotypes(path, ids, regions, carriers, inds):
     """raw/<chrom>/haplotypes.csv.gz -> (int32 [2 x individuals, haploblocks] node index within the
-    chromosome, haploblock regions in column order). Stops unless every individual's two haplotypes
-    reproduce its carriers exactly."""
+    chromosome, haploblock regions in column order). Every individual's two haplotypes must reproduce
+    its carriers exactly: a haploblock where they do not is left out with a warning (the two upstream
+    sources disagree), and more than MAX_SKIPPED of them stops (a decoding error, not the data)."""
     tab = pd.read_csv(path, index_col=0)
     rows = [f"{x}_hap{h}" for x in inds for h in (0, 1)]
     missing = sorted(set(rows) - set(tab.index))
@@ -203,11 +204,17 @@ def read_haplotypes(path, ids, regions, carriers, inds):
     U = sp.csr_matrix((np.ones(H.size, np.uint8), (H.ravel(), np.repeat(ind, H.shape[1]))),
                       shape=carriers.shape)
     U.data[:] = 1                                             # homozygous: both haplotypes, one carrier bit
+    in_table = np.isin(regions, tab.columns)                  # haploblocks step 1 left out are not checked
     diff = (U != carriers.astype(bool)).tocoo()
-    if diff.nnz:
-        bad = sorted(set(regions[diff.row]))
-        die(f"{path}: the haplotypes do not reproduce the carriers of nodes.csv.gz in {len(bad)} haploblock(s) "
-            f"(e.g. {bad[:3]}); the two downloads disagree - delete raw/<chrom>/haplotypes.csv.gz and re-run step 1")
+    bad = sorted(set(regions[diff.row[in_table[diff.row]]]))
+    if len(bad) > MAX_SKIPPED * tab.shape[1]:
+        die(f"{path}: the haplotypes do not reproduce the carriers of nodes.csv.gz in {len(bad)} haploblocks "
+            f"(e.g. {bad[:3]}); delete raw/<chrom>/haplotypes.csv.gz and re-run step 1")
+    if bad:
+        log(f"  warning: {len(bad)} haploblock(s) left out of the haplotypes, their clusters do not match the "
+            f"carriers of nodes.csv.gz: {', '.join(bad[:5])}")
+        keep = ~np.isin(tab.columns, bad)
+        H, tab = H[:, keep], tab.loc[:, keep]
     return H, list(tab.columns)
 
 
