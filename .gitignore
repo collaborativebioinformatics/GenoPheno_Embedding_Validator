@@ -7,3 +7,6 @@ part1_haplograph/haplograph/
 haplograph/
 *.pt
 __pycache__/
+
+# run records and summaries written by bioinfo-executor
+analysis/

@@ -110,3 +110,15 @@ def test_verify_does_not_blame_working_packages_for_a_failing_prelude(tmp_path, 
     except setup.SetupError:
         pass                                                         # reporting the prelude itself is fine
     assert "json FAILED" not in capsys.readouterr().out
+
+
+def test_docs_agree_on_the_python_versions():
+    """README said the CPU core needs Python 3.11 or 3.12, while DOCUMENTATION ran it on Python 3.9 and
+    requirements.txt / setup.py ask for no version: the CPU core runs on Python >= 3.9, Evo 2 needs 3.11 / 3.12."""
+    from conftest import PART1
+    readme = (PART1.parent / "README.md").read_text()
+    cpu = next(ln for ln in readme.splitlines() if ln.startswith("- CPU core"))
+    evo2 = next(ln for ln in readme.splitlines() if ln.startswith("- Evo 2"))
+    assert "3.9" in cpu and "3.11" not in cpu and "NVIDIA" not in cpu
+    assert "3.11 or 3.12" in evo2
+    assert "CPU core of 10.1 also runs on Python ≥ 3.9" in (PART1.parent / "DOCUMENTATION.md").read_text()

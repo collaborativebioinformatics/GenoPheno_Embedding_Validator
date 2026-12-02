@@ -70,11 +70,12 @@ python3 run_pipeline.py --test                                         # steps 1
 python3 run_pipeline.py --chroms chr21 --backbone small --device cpu   # steps 1-6 on chr21 -> haplograph/
 ```
 
-Everything goes into one output folder (`--out`, default `haplograph/`): the downloads (`raw/`, `splits/`), one graph folder per chromosome (`chr21/`, `chr21_chr22/`, `genome/`) with its embeddings, models and validation report (`validation_<model>/report.md`), the GWAS hits (`gwas/`) and the logs (`logs/`, one log file per step). Rerunning skips the steps whose results already exist and continues an interrupted fine-tuning; `--steps 4a,6` runs only those steps. A full chr21 run on a laptop CPU takes about 16 minutes.
+Everything goes into one output folder (`--out`, default `haplograph/`): the downloads (`raw/`, `splits/`), one graph folder per chromosome (`chr21/`, `chr21_chr22/`, `genome/`) with its embeddings, models and validation report (`validation_<model>/report.md`), the GWAS hits (`gwas/`) and the logs (`logs/`, one log file per step). Rerunning skips the steps whose results already exist and continues an interrupted fine-tuning; `--steps 4a,6` runs only those steps. `run_pipeline.py` runs step 3 with its default settings (node2vec 10 walks per node × 40 steps, GNN 300 epochs), not the reduced CPU settings of the step-3 example below. A full chr21 run on a laptop CPU takes about 16 minutes.
 
 ## Dependencies
 
-- CPU core (every `--test`, `--backbone small`): Python 3.11 or 3.12, Linux, NVIDIA GPU with bf16 (compute capability ≥ 8.0) and a driver for CUDA 12.8 (≥ 570; a large GPU, such as an RTX PRO 6000 or an H100, for step 4)
+- CPU core (every `--test`, `--backbone small`): Python ≥ 3.9 (run on 3.9.6 with numpy 2.0 and torch 2.8 on macOS), any OS
+- Evo 2 (`setup.py --evo2`, `--backbone evo2`): Python 3.11 or 3.12, Linux, NVIDIA GPU with bf16 (compute capability ≥ 8.0) and a driver for CUDA 12.8 (≥ 570; a large GPU, such as an RTX PRO 6000 or an H100, for step 4)
 - numpy
 - pandas
 - scipy

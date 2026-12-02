@@ -44,3 +44,14 @@ def test_test_data_never_goes_into_a_real_data_folder(tmp_path, steps):
     with pytest.raises(SystemExit):
         pipeline.main(["--test", "--out", str(tmp_path), "--steps", steps])
     assert list((tmp_path / "raw").iterdir()) == [] and not (tmp_path / "gwas").exists()
+
+
+def test_step1_does_not_download_the_edge_file(tmp_path, monkeypatch):
+    """Steps 2-6 of run_pipeline.py use --lift haplotype, which never reads edges.csv.gz (1.6 GB for chr6):
+    step 1 must be called with --edges none."""
+    calls = []
+    monkeypatch.setattr(pipeline.Runner, "step", lambda self, name, what, cmds: calls.extend(cmds))
+    pipeline.main(["--out", str(tmp_path / "out"), "--chroms", "chr21", "--steps", "1"])
+    (cmd,) = [list(map(str, c)) for c in calls]
+    assert cmd[1].endswith("1_download_haplograph.py") and "--haplotypes" in cmd
+    assert cmd[cmd.index("--edges") + 1] == "none"
