@@ -66,7 +66,7 @@ haplograph/
 ├── raw/                               step 1 downloads (largest part)
 │   ├── checksums.md5, verified.json     (files already MD5-checked: re-runs skip re-hashing them)
 │   ├── phenotypes_real.csv, pedigree.txt
-│   ├── chr1/ nodes.csv.gz, edges.csv.gz, haplotypes.csv.gz [, haplotypes_skipped.tsv, rep_seq.tar.gz, rep_seq.md5]
+│   ├── chr1/ nodes.csv.gz, haplotypes.csv.gz [, edges.csv.gz, haplotypes_skipped.tsv, rep_seq.tar.gz, rep_seq.md5]
 │   └── ...
 ├── splits/                            step 1
 │   ├── train_individuals.txt          TRAINING set, one sample ID per line
@@ -102,7 +102,7 @@ Only the main options are listed; `--help` shows all of them, and each script's 
 
 ### `run_pipeline.py`: the whole pipeline
 
-Runs steps 1, 2, 3, 4a, 4b, 5 and 6 in order (each as its own process) into one output folder and logs each step's full output to `<out>/logs/log-step<step>`; see [section 11](#11-running-the-pipeline). It passes each step the settings of the run: the chromosomes, the backbone and device of steps 4a / 4b (`--backbone small` uses `--small-hidden 256 --small-layers 4`), the embedding method of step 4 (`--method`, default gnn; step 3 computes node2vec, gnn and carrier_svd), a simulated `cis` phenotype for step 4b (started from the step-4a model), the GWAS trait of step 5 (`--trait`, `--label`), and for step 6 a copy of `validation_tasks.txt` (in `<out>/`) pointing at this run's GWAS file, plus `phenotype_prediction` for the step-4b model. `--test` uses synthetic data (a haplograph, a GWAS Catalog and a genetic map, no network) and small settings.
+Runs steps 1, 2, 3, 4a, 4b, 5 and 6 in order (each as its own process) into one output folder and logs each step's full output to `<out>/logs/log-step<step>`; see [section 11](#11-running-the-pipeline). It passes each step the settings of the run: the chromosomes (step 1 with `--haplotypes --edges none`: no edge file is downloaded, since step 2's `--lift haplotype` does not read it), step 3 with its default settings (node2vec `--walks-per-node 10 --walk-length 40 --window 5`, `--gnn-epochs 300`; not the reduced CPU settings of section 11.2), the backbone and device of steps 4a / 4b (`--backbone small` uses `--small-hidden 256 --small-layers 4`), the embedding method of step 4 (`--method`, default gnn; step 3 computes node2vec, gnn and carrier_svd), a simulated `cis` phenotype for step 4b (started from the step-4a model), the GWAS trait of step 5 (`--trait`, `--label`), and for step 6 a copy of `validation_tasks.txt` (in `<out>/`) pointing at this run's GWAS file, plus `phenotype_prediction` for the step-4b model. `--test` uses synthetic data (a haplograph, a GWAS Catalog and a genetic map, no network) and small settings.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -121,7 +121,7 @@ Downloads `nodes.csv.gz` and the edge file of each chromosome from `https://data
 | `--chroms` | all (chr1–chr22) | e.g. `chr21,chr22` or `21,22` |
 | `--haplotypes` | off | download each haplotype's cluster per haploblock (needed by steps 2–6 with haplotype units) |
 | `--sequences` | off | download each cluster's representative sequence, `rep_seq.tar.gz` (step 3 `evo2_seq`; 3.1 GB for chr21) |
-| `--edges` | `all` | `lift5` = small pre-filtered file (lift ≥ 5); `both` (only used by `--lift individual`) |
+| `--edges` | `all` | edge file, read only by step 2 `--lift individual`: `all` = `edges.csv.gz` (1–1.6 GB per chromosome), `lift5` = small pre-filtered file (lift ≥ 5), `both`, or `none` (`run_pipeline.py` passes `none`: with `--haplotypes`, step 2's default `--lift haplotype` never reads an edge file) |
 | `--split` | `bh26` | BH_26 halves (`half_A` train, `half_B` test); `random` = new split, related individuals on one side |
 | `--test-fraction`, `--seed` | `0.5`, `0` | random split; stratified by 1000G population unless `--no-stratify` |
 | `--workdir` | `haplograph` | output root |
@@ -575,7 +575,7 @@ Create an API key at [build.nvidia.com](https://build.nvidia.com) (or run a Nemo
 
 ## 11. Running the pipeline
 
-All commands from `part1_haplograph/`. `run_pipeline.py` runs steps 1–6 in order into one output folder (`--out`, default `haplograph/`), writes the full output of each step to `<out>/logs/log-step1` … `log-step6` and prints one line per step; a failing step stops the run and shows the end of its log. Steps whose results exist are skipped (steps 4a and 4b when their model is newer than the graph and its embeddings, with a one-line `skipped` log; an interrupted 4a / 4b continues from `<model>.resume`; step 6 always runs; `--force` redoes steps 2–4b), and `--steps` picks steps, e.g. `--steps 4a,6`. `--chroms` takes chr1 … chr22, and a `--test` folder and a real-data folder are never mixed. The graph folder is named after the chromosomes: `<out>/chr21`, `<out>/chr21_chr22`, `<out>/genome`. The step-by-step commands below run the same steps by hand, in the same folders.
+All commands from `part1_haplograph/`. `run_pipeline.py` runs steps 1–6 in order into one output folder (`--out`, default `haplograph/`), writes the full output of each step to `<out>/logs/log-step1` … `log-step6` and prints one line per step; a failing step stops the run and shows the end of its log. Steps whose results exist are skipped (steps 4a and 4b when their model is newer than the graph and its embeddings, with a one-line `skipped` log; an interrupted 4a / 4b continues from `<model>.resume`; step 6 always runs; `--force` redoes steps 2–4b), and `--steps` picks steps, e.g. `--steps 4a,6`. `--chroms` takes chr1 … chr22, and a `--test` folder and a real-data folder are never mixed. The graph folder is named after the chromosomes: `<out>/chr21`, `<out>/chr21_chr22`, `<out>/genome`. The step-by-step commands below run the same steps by hand, in the same folders (section 11.2's step 3 with reduced CPU settings, which `run_pipeline.py` does not use).
 
 ### 11.1 Self-tests (CPU, seconds)
 
@@ -601,9 +601,9 @@ python run_pipeline.py --chroms chr21 --backbone small --device cpu      # steps
 Step by step:
 
 ```bash
-python 1_download_haplograph.py --chroms chr21 --haplotypes
+python 1_download_haplograph.py --chroms chr21 --haplotypes --edges none   # no edge file: not read by --lift haplotype
 python 2_build_graph.py --chroms chr21 --out haplograph/chr21
-python 3_node_embeddings.py --graph-dir haplograph/chr21 --device cpu --walks-per-node 2 --walk-length 20 --window 3 --gnn-epochs 50
+python 3_node_embeddings.py --graph-dir haplograph/chr21 --device cpu --walks-per-node 2 --walk-length 20 --window 3 --gnn-epochs 50   # reduced; run_pipeline.py uses the defaults
 python 4a_finetune_evo2_embeddings.py --method gnn --graph-dir haplograph/chr21 --backbone small --small-hidden 256 --small-layers 4 --device cpu
 python 5_download_gwas.py --trait "^body height$" --label height   # GWAS hits for validation_tasks.txt
 python 6_validate_evo2.py --model haplograph/chr21/small_next_gnn.pt --graph-dir haplograph/chr21 --tasks validation_tasks.txt

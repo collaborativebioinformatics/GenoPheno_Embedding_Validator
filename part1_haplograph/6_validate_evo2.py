@@ -102,7 +102,8 @@ TASKS = {}
 
 
 def task(name, description=""):
-    """Register a validation task: fn(ctx, **params) -> {"summary": {...}, "notes": [...], "files": [...]}."""
+    """Register a validation task: fn(ctx, **params) -> {"summary": {...}, "notes": [...], "files": [...]}
+    (optional "display": {summary key: text shown in report.md instead of the value, e.g. why it is NaN})."""
     def wrap(fn):
         TASKS[name] = {"fn": fn, "description": description or (fn.__doc__ or "").strip().split("\n")[0]}
         return fn
@@ -1428,6 +1429,17 @@ def model_comparison(ctx, max_examples: int = 300, bootstrap: int = 1000, device
                                     "small model at equal data (CI excluding 0)"], "files": [p1, p2]}
 
 
+def one_class_reason(labels, what):
+    """Why auc(., labels) is NaN (no pairs, or all of one class), or None if both classes are present."""
+    labels = np.asarray(labels, bool)
+    n, n_pos = len(labels), int(labels.sum())
+    if n == 0:
+        return f"no {what}"
+    if n_pos in (0, n):
+        return f"only one class among the {n:,} {what} (all {'positive' if n_pos else 'negative'})"
+    return None
+
+
 def auc(scores, labels):
     """ROC AUC (Mann-Whitney U / n_pos n_neg), ties averaged; NaN if a class is missing."""
     labels = np.asarray(labels, bool)
@@ -1594,12 +1606,18 @@ def embedding_cooccurrence(ctx, labels: str = "auto", min_lift: float = 2.0, min
                   "auc_minus_carrier_svd", "auc_minus_carrier_svd_95ci"):
             if k in r:
                 s[f"{k}_{r['name']}"] = r[k]
+    s["positive_pairs_without_graph_edges"] = int(y[no_edges].sum())
+    why, display = one_class_reason(y[no_edges], "pairs without graph edges"), {}
+    if why:                                           # auc() is NaN: say why in report.md
+        display = {f"auc_no_graph_edges_{r['name']}": f"n/a: {why}" for r in rows}
+        notes.append(f"auc_no_graph_edges_* is n/a (NaN in summary.json): {why}; an AUC needs both positive "
+                     "and negative pairs")
     notes += ["AUC 0.5 = no information about which clusters co-occur in individuals never seen; distance- and "
               "frequency-matched AUCs compare pairs of similar genomic distance / expected co-count only",
               "auc_minus_carrier_svd: a graph method is useful only if it beats its own input features",
               "references: genomic_proximity, cluster_frequency (expected co-count), train_lift (the training "
               "individuals' linkage table); the 95% CI resamples haploblocks"]
-    return {"summary": s, "notes": notes, "files": [path]}
+    return {"summary": s, "notes": notes, "files": [path], "display": display}
 
 
 # ---- phenotypes, GWAS and recombination through the model ------------------
@@ -1609,26 +1627,33 @@ GENETIC_MAP_URL = "https://bochet.gcc.biostat.washington.edu/beagle/genetic_maps
 
 def ridge_fit_predict(Xtr, ytr, Xte, lambdas=np.logspace(-2, 4, 13)):
     """Ridge regression with an intercept (features centred on the training means) in its kernel form
-    (n << features), lambda by generalized cross-validation. Returns (test predictions, feature weights)."""
+    (n << features), lambda by generalized cross-validation. Returns (test predictions, feature weights).
+    Floating-point warnings of the dense matmuls are silenced (numpy 2.0 with Apple Accelerate raises false
+    divide / overflow / invalid flags there); the results are checked for finiteness instead."""
     dense = lambda M: M.toarray() if sp.issparse(M) else np.asarray(M)
-    Ktr, Kte = dense(Xtr @ Xtr.T), dense(Xte @ Xtr.T)
-    r, tot = Ktr.mean(0), Ktr.mean()
-    Kc = Ktr - r[None] - r[:, None] + tot                              # kernel of the centred features
-    Kte_c = Kte - r[None] - Kte.mean(1, keepdims=True) + tot
-    w, U = np.linalg.eigh(Kc)
-    w = np.maximum(w, 0)
-    yc = ytr - ytr.mean()
-    Uy = U.T @ yc
-    lams = lambdas * max(w.mean(), 1e-12)
-    gcv = []
-    for lam in lams:
-        shrink = w / (w + lam)
-        resid = yc - U @ (shrink * Uy)
-        gcv.append(np.mean(resid ** 2) / (1 - (shrink.sum() + 1) / len(yc)) ** 2)   # +1: the intercept
-    alpha = U @ (Uy / (w + lams[int(np.nanargmin(gcv))]))
-    mu = np.asarray(Xtr.mean(0)).ravel()
-    beta = np.asarray(Xtr.T @ alpha).ravel() - mu * alpha.sum()
-    return Kte_c @ alpha + ytr.mean(), beta
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        Ktr, Kte = dense(Xtr @ Xtr.T), dense(Xte @ Xtr.T)
+        r, tot = Ktr.mean(0), Ktr.mean()
+        Kc = Ktr - r[None] - r[:, None] + tot                          # kernel of the centred features
+        Kte_c = Kte - r[None] - Kte.mean(1, keepdims=True) + tot
+        w, U = np.linalg.eigh(Kc)
+        w = np.maximum(w, 0)
+        yc = ytr - ytr.mean()
+        lams = lambdas * max(w.mean(), 1e-12)
+        Uy = U.T @ yc
+        gcv = []
+        for lam in lams:
+            shrink = w / (w + lam)
+            resid = yc - U @ (shrink * Uy)
+            gcv.append(np.mean(resid ** 2) / (1 - (shrink.sum() + 1) / len(yc)) ** 2)   # +1: the intercept
+        alpha = U @ (Uy / (w + lams[int(np.nanargmin(gcv))]))
+        pred = Kte_c @ alpha + ytr.mean()
+        mu = np.asarray(Xtr.mean(0)).ravel()
+        beta = np.asarray(Xtr.T @ alpha).ravel() - mu * alpha.sum()
+    if not (np.isfinite(pred).all() and np.isfinite(beta).all()):
+        raise FloatingPointError("ridge regression gave non-finite predictions or weights "
+                                 "(non-finite phenotype values or dosages?)")
+    return pred, beta
 
 
 def r2(pred, y):
@@ -2097,7 +2122,8 @@ def write_report(ctx, results, path):
         if r["status"] != "ok":
             lines += [f"**{r['status']}**: {r.get('error', '')}", ""]
             continue
-        lines += ["| | |", "|---|---|"] + [f"| {k} | {v} |" for k, v in r["summary"].items()] + [""]
+        shown = r.get("display", {})
+        lines += ["| | |", "|---|---|"] + [f"| {k} | {shown.get(k, v)} |" for k, v in r["summary"].items()] + [""]
         lines += [f"- {n}" for n in r.get("notes", [])]
         lines += [f"- output: `{os.path.basename(f)}`" for f in r.get("files", [])] + [""]
     with open(path, "w") as f:
@@ -2205,7 +2231,7 @@ def main(argv=None):
         try:
             out = TASKS[name]["fn"](ctx, **params) or {}
             rec.update(status="ok", summary=out.get("summary", {}), notes=out.get("notes", []),
-                       files=out.get("files", []))
+                       files=out.get("files", []), display=out.get("display", {}))
             for k, v in rec["summary"].items():
                 log(f"    {k}: {v}")
             for n in rec["notes"]:
@@ -2222,7 +2248,8 @@ def main(argv=None):
     with open(os.path.join(args.out_dir, "summary.json"), "w") as f:
         json.dump({"model": args.model[0], "models": args.model, "graph_dir": args.graph_dir,
                    "split": ctx.split_info,
-                   "tasks": results}, f, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
+                   "tasks": [{k: v for k, v in r.items() if k != "display"} for r in results]},   # report.md only
+                  f, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
     write_report(ctx, results, os.path.join(args.out_dir, "report.md"))
     n_fail = sum(r["status"] != "ok" for r in results)
     log(f"report: {os.path.join(args.out_dir, 'report.md')}"

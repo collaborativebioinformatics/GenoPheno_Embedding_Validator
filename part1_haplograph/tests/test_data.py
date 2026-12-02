@@ -149,3 +149,55 @@ def test_synthetic_hash_files_decode_like_the_server(tmp_path):
     assert {f"{region}_cluster{int(h[-20:], 2) + 1}" for h in df["HASH"]} <= ids
     with gzip.open(tmp_path / "raw" / "chr21" / "nodes.csv.gz", "rt") as fh:
         assert fh.readline().startswith("id,high_dim_edge,")
+
+
+def _local_server(tmp_path, n_ind=20):
+    """A file:// copy of data.haploblocks.org's layout (haplograph, checksums.md5, haplotype hashes)."""
+    import hashlib
+    srv = tmp_path / "server"
+    make_synthetic_haplograph(srv, ("chr21",), n_ind=n_ind, seed=0)
+    hashes = tmp_path / "hashes" / "chr21"
+    shutil.copytree(srv / "chr21" / "haplotype_hashes", hashes)
+    (tmp_path / "hashes" / "all_chr_tsv_webserver.md5").write_text("")
+    sums = "".join(f"{hashlib.md5((srv / 'chr21' / n).read_bytes()).hexdigest()}  ./chr21/{n}\n"
+                   for n in ("nodes.csv.gz", "edges.csv.gz", "edges_lift_above_threshold.csv.gz"))
+    (srv / "checksums.md5").write_text(sums)
+    return srv, ["--chroms", "chr21", "--haplotypes", "--split", "random",
+                 "--hashes-url", (tmp_path / "hashes").as_uri(), "--pedigree-url", (srv / "pedigree.txt").as_uri()]
+
+
+def test_step1_edges_none_skips_the_unused_edge_file(tmp_path, monkeypatch):
+    """run_pipeline.py's step 1 downloaded edges.csv.gz (1.6 GB for chr6) that the default --lift haplotype
+    never reads. --edges none skips it; nodes.csv.gz is still MD5-checked and step 2 builds the graph."""
+    dl = script("1_download_haplograph")
+    srv, common = _local_server(tmp_path)
+    monkeypatch.setattr(dl, "BASE_URL", srv.as_uri())
+    wd = tmp_path / "wd"
+    dl.main(["--workdir", str(wd), "--edges", "none"] + common)
+    raw = wd / "raw" / "chr21"
+    assert (raw / "nodes.csv.gz").exists() and (raw / "haplotypes.csv.gz").exists()
+    assert not list(raw.glob("edges*"))
+    assert list(json.loads((wd / "raw" / "verified.json").read_text())) == ["chr21/nodes.csv.gz"]
+    assert json.loads((wd / "splits" / "split.json").read_text())["edges"] == "none"
+    script("2_build_graph").main(["--workdir", str(wd), "--out", str(wd / "chr21")])
+    assert json.loads((wd / "chr21" / "graph_info.json").read_text())["lift"] == "haplotype"
+
+
+def test_step1_existing_edge_file_is_accepted_and_checked(tmp_path, monkeypatch):
+    """An edges.csv.gz already on disk (e.g. from an earlier run) is kept, not re-downloaded, and MD5-checked
+    when asked for; a corrupt one is still caught."""
+    dl = script("1_download_haplograph")
+    srv, common = _local_server(tmp_path)
+    monkeypatch.setattr(dl, "BASE_URL", srv.as_uri())
+    wd = tmp_path / "wd"
+    (wd / "raw" / "chr21").mkdir(parents=True)
+    shutil.copy(srv / "chr21" / "edges.csv.gz", wd / "raw" / "chr21" / "edges.csv.gz")
+    (srv / "chr21" / "edges.csv.gz").unlink()                       # a download attempt would now fail
+    dl.main(["--workdir", str(wd), "--edges", "none"] + common)     # left alone with --edges none
+    assert (wd / "raw" / "chr21" / "edges.csv.gz").exists()
+    dl.main(["--workdir", str(wd)] + common)                        # default --edges all: accepted as is
+    assert "chr21/edges.csv.gz" in json.loads((wd / "raw" / "verified.json").read_text())
+    with gzip.open(wd / "raw" / "chr21" / "edges.csv.gz", "at") as f:
+        f.write("x,y,1\n")
+    with pytest.raises(SystemExit, match="checksum mismatch"):
+        dl.main(["--workdir", str(wd)] + common)

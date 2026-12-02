@@ -185,7 +185,7 @@ def main(argv=None):
         if args.test:
             test_inputs(out)
         run.step("1", "download the haplograph and the phased haplotypes, make the train/test split",
-                 [[py, script("1_download_haplograph"), "--workdir", out, "--haplotypes", *chroms,
+                 [[py, script("1_download_haplograph"), "--workdir", out, "--haplotypes", "--edges", "none", *chroms,
                    *(["--no-verify", "--split", "random"] if args.test else [])]])
     if "2" in steps:
         run.step("2", "build the haplotype co-occurrence graph",

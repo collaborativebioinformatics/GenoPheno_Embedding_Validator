@@ -1,7 +1,7 @@
 """
 Step 1 - download the 1000 Genomes haplograph and write the train / test split of individuals.
 
-Downloads nodes.csv.gz and the edge file of every chromosome (chr1-chr22, or --chroms) from
+Downloads nodes.csv.gz and the edge file (--edges) of every chromosome (chr1-chr22, or --chroms) from
 https://data.haploblocks.org/haplograph/1000G/ and checks them against checksums.md5. With
 --haplotypes (needed by the haplotype-level steps 2-6) it also downloads, for every haploblock, the
 cluster of each of the 2 x 2,548 phased haplotypes (haploblock_hashes/1000G/<chrom>/, checked against
@@ -13,7 +13,8 @@ and the related pairs found in the 1000 Genomes pedigree.
 
 OUTPUT (in --workdir, default haplograph/)
   raw/<chrom>/nodes.csv.gz        id, high_dim_edge (haploblock region), one 0/1 column per individual
-  raw/<chrom>/edges.csv.gz        source, target, weight   (or edges_lift_above_threshold.csv.gz, --edges lift5)
+  raw/<chrom>/edges.csv.gz        source, target, weight   (or edges_lift_above_threshold.csv.gz, --edges lift5;
+                                  none with --edges none: only step 2 --lift individual reads an edge file)
   raw/<chrom>/haplotypes.csv.gz   --haplotypes: haplotype (<sample>_hap0 / _hap1), then one column per
                                   haploblock region in genomic order = the cluster number N of node
                                   <region>_cluster<N>
@@ -285,8 +286,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chroms", help="comma-separated chromosomes, e.g. chr21,chr22 or 21,22 (default: all, chr1-chr22)")
     ap.add_argument("--workdir", default="haplograph", help="root folder for raw/ and splits/")
-    ap.add_argument("--edges", choices=sorted(EDGE_FILE) + ["both"], default="all",
-                    help="all = edges.csv.gz (needed for a train-only graph); lift5 = small pre-filtered file")
+    ap.add_argument("--edges", choices=sorted(EDGE_FILE) + ["both", "none"], default="all",
+                    help="edge file for step 2 --lift individual: all = edges.csv.gz (~1-1.6 GB per chromosome); "
+                         "lift5 = small pre-filtered file; none = no edge file (enough with --haplotypes, whose "
+                         "step 2 default --lift haplotype never reads it; run_pipeline.py uses this)")
     ap.add_argument("--split", choices=["bh26", "random"], default="bh26")
     ap.add_argument("--splits-url", default=BH26_SPLITS, help="folder with half_A.txt / half_B.txt (bh26)")
     ap.add_argument("--test-fraction", type=float, default=0.5, help="random split: share of individuals in test")
@@ -320,7 +323,9 @@ def main(argv=None):
         checksums = None if args.no_verify else load_checksums(args.workdir)
         log(f"downloading {len(chroms)} chromosome(s) into {args.workdir}/raw ({args.edges} edges)")
         for chrom in chroms:
-            fetch_chromosome(args.workdir, chrom, ["nodes.csv.gz"] + (list(EDGE_FILE.values()) if args.edges == "both" else [EDGE_FILE[args.edges]]), checksums)
+            edge_files = (list(EDGE_FILE.values()) if args.edges == "both" else
+                          [] if args.edges == "none" else [EDGE_FILE[args.edges]])
+            fetch_chromosome(args.workdir, chrom, ["nodes.csv.gz"] + edge_files, checksums)
 
     individuals = None
     for chrom in chroms:                       # every chromosome must list the same individuals

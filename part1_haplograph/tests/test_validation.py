@@ -244,3 +244,59 @@ def test_ridge_recovers_planted_additive_blocks(graph_copy):
     imp = pd.Series(np.abs(beta[:len(nodes)])).groupby(nodes["region"].to_numpy()[:len(beta)]).sum()
     causal = {b for c in key["causal"] for b in c["haploblocks"]}
     assert causal <= set(imp.sort_values(ascending=False).index[:2 * len(causal)])
+
+
+# ---- report and numerics (findings of the chr6 CPU run) --------------------------------
+
+def test_one_class_reason_explains_a_nan_auc():
+    """auc() is NaN by design when a class is missing; the report must say why (chr6: 27 pairs
+    without graph edges, all negative, gave a bare 'nan' for every method)."""
+    val = script("6_validate_evo2")
+    assert np.isnan(val.auc(np.arange(27.0), np.zeros(27, bool)))
+    assert val.one_class_reason(np.zeros(27, bool), "pairs") == "only one class among the 27 pairs (all negative)"
+    assert "all positive" in val.one_class_reason(np.ones(3, bool), "pairs")
+    assert val.one_class_reason(np.array([], bool), "pairs") == "no pairs"
+    assert val.one_class_reason(np.array([True, False]), "pairs") is None
+
+
+def test_report_explains_nan_no_graph_edges_auc_and_summary_json_keeps_it(graph_copy, tmp_path):
+    """With no pair lacking graph edges (every node given a self-loop), auc_no_graph_edges_* is NaN:
+    summary.json keeps the NaN under the same keys, report.md shows the reason instead of 'nan'."""
+    import scipy.sparse as sp
+    n = sp.load_npz(graph_copy / "graph.npz").shape[0]
+    sp.save_npz(graph_copy / "graph.npz", sp.identity(n, format="csr"))      # no isolated node
+    _, tasks = run_validate(["--model", graph_copy / "small_next_gnn.pt", "--graph-dir", graph_copy,
+                             "--task", "embedding_cooccurrence min_lift=1.5 min_support=3 min_expected=1 "
+                                       "pairs=3000 bootstrap=0"], tmp_path / "v")
+    t = tasks["embedding_cooccurrence"]
+    assert t["status"] == "ok" and "display" not in t
+    s = t["summary"]
+    assert s["pairs_without_graph_edges"] == 0 and np.isnan(s["auc_no_graph_edges_gnn"])
+    rows = [ln for ln in (tmp_path / "v" / "report.md").read_text().splitlines() if ln.startswith("| auc_no_graph_edges_")]
+    assert len(rows) >= 4 and all(ln.endswith("| n/a: no pairs without graph edges |") for ln in rows), rows
+
+
+def test_ridge_has_no_spurious_matmul_warnings():
+    """numpy 2.0 + Apple Accelerate flags false divide/overflow/invalid in finite matmuls; ridge_fit_predict
+    must not print them (the chr6 step-6 log had 12) while its results stay finite."""
+    import warnings
+    val = script("6_validate_evo2")
+    rng = np.random.default_rng(0)
+    X = (rng.random((120, 40)) < 0.3).astype(float)
+    y = X[:, :3].sum(1) + rng.normal(0, 0.1, 120)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        pred, beta = val.ridge_fit_predict(X[:80], y[:80], X[80:])
+    assert np.isfinite(pred).all() and np.isfinite(beta).all()
+    assert np.corrcoef(pred, y[80:])[0, 1] > 0.8
+
+
+def test_ridge_fails_loudly_on_non_finite_results():
+    """Silencing the matmul warnings must not hide real overflow: non-finite results raise."""
+    val = script("6_validate_evo2")
+    rng = np.random.default_rng(0)
+    X = rng.random((30, 10))
+    Xte = X[:5].copy()
+    Xte[0, 0] = np.inf
+    with pytest.raises(FloatingPointError):
+        val.ridge_fit_predict(X, rng.random(30), Xte)
