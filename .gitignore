@@ -8,5 +8,17 @@ haplograph/
 *.pt
 __pycache__/
 
-# run records and summaries written by bioinfo-executor
-analysis/
+# run records and summaries written by bioinfo-executor; only the haploblock
+# BED script, its README and the generated BED are tracked
+analysis/*
+!analysis/haploblock-boundaries/
+analysis/haploblock-boundaries/*
+!analysis/haploblock-boundaries/make_haploblock_bed.py
+!analysis/haploblock-boundaries/README.md
+!analysis/haploblock-boundaries/runs/
+analysis/haploblock-boundaries/runs/*
+!analysis/haploblock-boundaries/runs/2026-12-08_1000g_chr1-22_chrX/
+analysis/haploblock-boundaries/runs/2026-12-08_1000g_chr1-22_chrX/*
+!analysis/haploblock-boundaries/runs/2026-12-08_1000g_chr1-22_chrX/output/
+analysis/haploblock-boundaries/runs/2026-12-08_1000g_chr1-22_chrX/output/*
+!analysis/haploblock-boundaries/runs/2026-12-08_1000g_chr1-22_chrX/output/haploblock_boundaries.bed
