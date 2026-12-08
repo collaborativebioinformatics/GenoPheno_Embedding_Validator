@@ -9,10 +9,11 @@ haplograph/
 __pycache__/
 
 # run records and summaries written by bioinfo-executor; only the haploblock
-# BED script, its README and the generated BED are tracked
+# BED script, its README, the generated BED and its per-chromosome checks are tracked
 analysis/*
 !analysis/haploblock-boundaries/
 analysis/haploblock-boundaries/*
 !analysis/haploblock-boundaries/make_haploblock_bed.py
 !analysis/haploblock-boundaries/README.md
 !analysis/haploblock-boundaries/haploblock_boundaries.bed
+!analysis/haploblock-boundaries/validation_per_chrom.tsv

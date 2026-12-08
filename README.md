@@ -282,3 +282,7 @@ Not described above, but in the repository:
 
 - [`part2_proteomics/data/`](part2_proteomics/data/): a gene-to-haploblock map (GENCODE v50 genes on the 39,074 hg38 HaploHash haploblocks). `block_gene_map.tsv` has one row per gene–block overlap (`block_id`, `chrom`, `block_start`, `block_end`, `gene_id`, `gene_name`, `gene_type`, `strand`, `overlap_bp`, `gene_fully_inside_block`, `tss_in_block`); `block_genes_summary.tsv` has one row per block (`block_id`, `chrom`, `start`, `end`, `n_genes`, `n_protein_coding`, `genes`, `protein_coding_genes`).
 - [`part2_proteomics/clinical_dashboard/`](part2_proteomics/clinical_dashboard/): `ProteoOnset.html`, a quick prototype of a clinical dashboard (open it in a browser).
+
+# Haploblock boundaries
+
+[`analysis/haploblock-boundaries/`](analysis/haploblock-boundaries/) holds `make_haploblock_bed.py`, which downloads the 1000G haploblock boundaries from data.haploblocks.org, the resulting genome-wide BED (`haploblock_boundaries.bed`, 39,113 blocks on chr1–22 and chrX) and a per-chromosome check of it (`validation_per_chrom.tsv`: block counts, gaps, overlaps, block lengths).
