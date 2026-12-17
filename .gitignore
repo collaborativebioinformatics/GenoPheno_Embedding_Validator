@@ -14,6 +14,11 @@ analysis/*
 !analysis/haploblock-boundaries/
 analysis/haploblock-boundaries/*
 !analysis/haploblock-boundaries/make_haploblock_bed.py
+!analysis/height_GWAS_enrichment/
+analysis/height_GWAS_enrichment/*
+!analysis/height_GWAS_enrichment/height_enrichment.py
+!analysis/height_GWAS_enrichment/README.md
+!analysis/height_GWAS_enrichment/plot_enrichment.py
 !analysis/haploblock-boundaries/README.md
 !analysis/haploblock-boundaries/haploblock_boundaries.bed
 !analysis/haploblock-boundaries/validation_per_chrom.tsv
