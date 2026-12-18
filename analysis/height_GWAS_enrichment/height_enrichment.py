@@ -12,7 +12,7 @@ Extra outputs beyond step 6:
   1. physical mapping: every GWAS SNP -> its haploblock and clumped locus
   2. per block: gene content (block_genes_summary.tsv, prolm-cv-embeddings branch), the catalog's
      mapped / reported gene of the lead SNP, null mean loci and empirical p (both nulls)
-  3. pooled statistics with 95% CIs (bootstrap over 1-Mb windows) and empirical p-values: O/E loci by
+  3. pooled statistics with 95% CIs (bootstrap over 1-Mb windows) and empirical p-values: fold enrichment (observed / expected loci) by
      protein-coding genes per block, blocks holding >= k loci, hit pairs sharing a block
 
 The test is run at several clump distances (LD sensitivity).
@@ -29,6 +29,7 @@ OUTPUT (results/<label>/; label = GWAS file name, e.g. height)
   <label>_clump<bp>_blocks.tsv.gz              step 6 table + genes + catalog genes + per-block null results
   <label>_clump<bp>_stats.tsv                  pooled statistics: observed, 95% CI, null quantiles, p-values
   <label>_clump<bp>_null_draws.tsv.gz          every null draw (the plots' boxplots)
+  <label>_clump<bp>_null_block_loci.npz        loci per block in every null draw (sparse; graph_degree.py groups them)
   <label>_summary.json, <label>_report.md
 
 USAGE
@@ -123,6 +124,7 @@ class Replay:
         self.rows = []
         self.ge = {k: np.zeros(self.R, np.int64) for k in ("random", "rotate")}
         self.tot = {k: np.zeros(self.R, np.float64) for k in ("random", "rotate")}
+        self.cache = {k: ([], []) for k in ("random", "rotate")}     # per draw: blocks with loci, counts
 
     def count(self, pos):
         L = self.lay
@@ -147,6 +149,20 @@ class Replay:
         self.rows.append({"null": kind, "draw": len(self.rows) // 2, **self.summarize(nh, nl)})
         self.ge[kind] += nl >= self.obs_loci
         self.tot[kind] += nl
+        nz = np.flatnonzero(nl)
+        self.cache[kind][0].append(nz.astype(np.int32))
+        self.cache[kind][1].append(nl[nz].astype(np.uint16))
+
+    def save_cache(self, path, regions):
+        """Loci per block in every null draw (sparse draws x blocks), so later analyses can group the
+        blocks any way (e.g. by graph degree) on exactly these draws."""
+        arrays = {"regions": np.asarray(regions).astype(str), "observed": self.obs_loci.astype(np.uint16),
+                  "expected": self.lay.expected}
+        for k, (idx, cnt) in self.cache.items():
+            arrays[f"{k}_indptr"] = np.r_[0, np.cumsum([len(i) for i in idx])].astype(np.int64)
+            arrays[f"{k}_indices"] = np.concatenate(idx) if idx else np.zeros(0, np.int32)
+            arrays[f"{k}_data"] = np.concatenate(cnt) if cnt else np.zeros(0, np.uint16)
+        np.savez_compressed(path, **arrays)
 
 
 class CapturingRNG:
@@ -274,7 +290,10 @@ def main(argv=None):
     ap.add_argument("--genes", default=str(DEFAULT_GENES))
     ap.add_argument("--results", default=str(HERE / "results"), help="parent folder; output in <results>/<label>/")
     ap.add_argument("--pvalue", type=float, default=5e-8)
-    ap.add_argument("--clumps", default="25000,250000,1000000", help="clump distances (bp) to compare")
+    ap.add_argument("--clumps", default="25000,47000,50000,100000,250000,1000000",
+                    help="clump distances (bp); runs add to earlier ones in the same folder when the settings match")
+    ap.add_argument("--sig-p", type=float, default=1e-2,
+                    help="blocks with Poisson p below this are set aside in <label>_clump<bp>_significant_blocks.tsv")
     ap.add_argument("--permutations", type=int, default=1000)
     ap.add_argument("--bootstrap", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=0)
@@ -340,17 +359,22 @@ def main(argv=None):
     else:
         log("no catalog zip found; blocks are labelled with GENCODE genes only")
 
-    summary = {"label": label, "trait": trait_info, "gwas": str(a.gwas), "bed": str(a.bed),
+    summary = {"label": label, "trait": trait_info, "gwas": str(a.gwas), "bed": str(a.bed), "pvalue": a.pvalue,
                "haploblocks": len(reg), "snps": len(mapping), "hits": int(hit.sum()),
                "hits_not_in_a_haploblock": n_out, "permutations": a.permutations, "bootstrap": a.bootstrap,
-               "seed": a.seed, "by_clump": {}}
-    report = [f"# GWAS enrichment on haploblocks: {label}", "",
-              f"Trait filter: `{trait_info.get('trait') or trait_info.get('trait_ids') or label}`. "
-              f"{summary['hits']:,} hits (p < {a.pvalue:g}) on {len(reg):,} haploblocks; "
-              f"{n_out:,} hits fall outside every haploblock.", "",
-              "Nulls: *random* = each locus placed at random on its chromosome; *rotate* = all hits of a "
-              "chromosome shifted together (spacing kept). CIs: bootstrap over 1-Mb windows. "
-              "p: two-sided empirical.", ""]
+               "seed": a.seed, "sig_p": a.sig_p, "by_clump": {}}
+    old_path = out / f"{label}_summary.json"
+    if old_path.exists():                            # keep earlier clump distances run with the same settings
+        old = json.load(open(old_path))
+        same = all(old.get(k) == summary[k] for k in ("gwas", "bed", "pvalue", "permutations", "bootstrap", "seed",
+                                                         "hits"))
+        kept = sorted(int(c) for c in old.get("by_clump", {}) if int(c) not in clumps and "notes" in old["by_clump"][c])
+        if same:
+            summary["by_clump"] = {int(c): v for c, v in old["by_clump"].items() if int(c) in kept}
+            if kept:
+                log(f"keeping earlier results for clumps {kept} (same settings)")
+        elif old.get("by_clump"):
+            log("earlier results in this folder used other settings; their clumps are dropped from the summary")
     brng = np.random.default_rng(a.seed + 1)
 
     for i, clump in enumerate(clumps, 1):
@@ -388,6 +412,7 @@ def main(argv=None):
         st = stats_table(rp, draws, ci)
         st.to_csv(out / f"{label}_clump{clump}_stats.tsv", sep="\t", index=False, float_format="%.6g")
         draws.to_csv(out / f"{label}_clump{clump}_null_draws.tsv.gz", sep="\t", index=False, float_format="%.6g")
+        rp.save_cache(out / f"{label}_clump{clump}_null_block_loci.npz", reg["region"].to_numpy())
 
         b = regions6.copy()
         if genes is not None:
@@ -409,21 +434,39 @@ def main(argv=None):
         log(f"{tag}: {s['loci']:,} loci; {s['regions_enriched_q<0.05']} blocks q < 0.05 (random {s['regions_q<0.05_by_chance']}, "
             f"rotation {s['regions_q<0.05_under_rotation']}); blocks >= 5 loci {stt.loc['blocks_ge5', 'observed']:.0f} "
             f"(rotation median {stt.loc['blocks_ge5', 'rotate_median']:.0f}, p = {stt.loc['blocks_ge5', 'p_rotate']:.3g})")
-        log(f"{tag}: O/E loci by protein-coding genes " + ", ".join(
+        log(f"{tag}: fold enrichment by protein-coding genes " + ", ".join(
             f"{g}: {stt.loc[f'oe_genes_{g}', 'observed']:.2f}" for g in GENE_LABELS))
-        summary["by_clump"][clump] = {"step6": s, "stats": st.set_index("stat").to_dict("index")}
-        show = st.copy()
-        show["observed"] = show.apply(lambda r: f"{r.observed:,.3g} [{r.ci95_low:,.3g}, {r.ci95_high:,.3g}]", axis=1)
-        report += [f"## clump = {clump:,} bp", "", "Step 6:", ""] + [f"- {x}" for x in res["notes"]] + [
-            "", "Pooled statistics (observed [95% CI] vs null medians):", "",
-            show[["stat", "observed", "random_median", "p_random", "rotate_median", "p_rotate"]]
-            .to_markdown(index=False, floatfmt=".3g"), ""]
+        sig = b[b["p"] < a.sig_p].sort_values("p")
+        cols = [c for c in ["region", "chrom", "start", "end", "n_hits", "n_loci", "expected_loci", "fold", "p", "q",
+                            "p_emp_random", "p_emp_rotate", "lead_snp", "lead_p", "lead_mapped_gene",
+                            "lead_reported_genes", "n_protein_coding", "protein_coding_genes"] if c in sig]
+        sig[cols].to_csv(out / f"{label}_clump{clump}_significant_blocks.tsv", sep="\t", index=False, float_format="%.6g")
+        log(f"{tag}: {len(sig)} blocks with Poisson p < {a.sig_p:g} set aside -> {label}_clump{clump}_significant_blocks.tsv")
+        summary["by_clump"][clump] = {"step6": s, "notes": res["notes"], "n_significant_blocks": len(sig),
+                                      "stats": st.set_index("stat").to_dict("index")}
 
     if planted:
         s0 = summary["by_clump"][clumps[0]]["step6"]
         ok = s0["top_region"] == planted and s0["regions_enriched_q<0.05"] >= 1
         summary["selftest"] = {"planted_block": planted, "top_region": s0["top_region"], "passed": bool(ok)}
         log(f"self-test {'passed' if ok else 'FAILED'}: planted {planted}, top {s0['top_region']}")
+    summary["by_clump"] = dict(sorted(summary["by_clump"].items()))
+    report = [f"# GWAS enrichment on haploblocks: {label}", "",
+              f"Trait filter: `{trait_info.get('trait') or trait_info.get('trait_ids') or label}`. "
+              f"{summary['hits']:,} hits (p < {a.pvalue:g}) on {len(reg):,} haploblocks; "
+              f"{n_out:,} hits fall outside every haploblock.", "",
+              "Nulls: *random* = each locus placed at random on its chromosome; *rotate* = all hits of a "
+              "chromosome shifted together (spacing kept). CIs: bootstrap over 1-Mb windows. "
+              "p: two-sided empirical.", ""]
+    for clump, e in summary["by_clump"].items():
+        show = pd.DataFrame.from_dict(e["stats"], orient="index").rename_axis("stat").reset_index()
+        show["observed"] = show.apply(lambda r: f"{r.observed:,.3g} [{r.ci95_low:,.3g}, {r.ci95_high:,.3g}]", axis=1)
+        report += [f"## clump = {int(clump):,} bp", "", "Step 6:", ""] + [f"- {x}" for x in e["notes"]] + [
+            f"- {e.get('n_significant_blocks', 0)} blocks with Poisson p < {a.sig_p:g} "
+            f"(`{label}_clump{clump}_significant_blocks.tsv`)",
+            "", "Pooled statistics (observed [95% CI] vs null medians):", "",
+            show[["stat", "observed", "random_median", "p_random", "rotate_median", "p_rotate"]]
+            .to_markdown(index=False, floatfmt=".3g"), ""]
     json.dump(summary, open(out / f"{label}_summary.json", "w"), indent=2, default=str)
     (out / f"{label}_report.md").write_text("\n".join(report) + "\n")
     log(f"wrote {out}/{label}_report.md and {label}_summary.json")

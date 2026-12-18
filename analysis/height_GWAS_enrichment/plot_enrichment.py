@@ -2,10 +2,10 @@
 Plots for height_enrichment.py. Reads only results/<label>/ (nothing is redrawn: the boxplots are the
 null draws step 6 made, captured by height_enrichment.py), writes plots/<label>/.
 
-  fig1_<label>_enrichment_by_clump.png   per clump distance: O/E loci by protein-coding genes per block,
+  fig1_<label>_enrichment_by_clump.png   per clump distance: fold enrichment by protein-coding genes per block,
                                           blocks holding >= k loci; boxes = null draws, diamonds =
                                           observed with 95% CI (1-Mb window bootstrap), p vs rotation null
-  fig2_<label>_same_block_pairs.png       hit pairs sharing a block vs the nulls, and hit density by
+  fig2_<label>_same_block_pairs.png       (main clump) hit pairs sharing a block vs the nulls, and hit density by
                                           block length (why big blocks distort the rotation null)
   fig3_<label>_karyotype_clump<bp>.png    every block on its chromosome, coloured by enrichment,
                                           top blocks labelled with the catalog's mapped gene
@@ -76,11 +76,11 @@ def observed(ax, x, st, keys, n, log_y=False):
 
 
 def fig1(st, dr, clumps, label, n, out, loci):
-    fig, ax = plt.subplots(2, len(clumps), figsize=(5.2 * len(clumps), 9), squeeze=False)
+    fig, ax = plt.subplots(2, len(clumps), figsize=(4.4 * len(clumps), 9), squeeze=False)
     for j, c in enumerate(clumps):
         d, s = dr[c], st[c]
         for row, (keys, ticks, ylab, xlab) in enumerate([
-                ([f"oe_genes_{g}" for g in GENE_LABELS], GENE_LABELS, "observed / expected loci",
+                ([f"oe_genes_{g}" for g in GENE_LABELS], GENE_LABELS, "fold enrichment\n(observed / expected loci)",
                  "protein-coding genes in block"),
                 ([f"blocks_ge{k}" for k in K_LEVELS], [f">= {k}" for k in K_LEVELS],
                  f"blocks (<= {BIG_BLOCK / 1e6:g} Mb) holding >= k loci", "loci per block")]):
@@ -230,13 +230,18 @@ def fig3(b, c, label, out, n_label=30):
     log(f"wrote {path.name}")
 
 
-def fig4(bl, clumps, label, out, n_label=6):
-    """Left: volcano of blocks at the smallest clump. Right: each block's enrichment p-value against
-    the strongest GWAS p-value inside it, per clump distance (does block enrichment just track
-    strong associations, i.e. many reported SNPs at one strong locus?)."""
+def fig4(bl, clumps, c0, sig_p, label, out, n_label=6):
+    """First panel: volcano of blocks at the main clump, with the set-aside blocks (p < sig_p) outlined.
+    Others: each block's enrichment p-value against the strongest GWAS p-value inside it, per clump
+    distance (does block enrichment just track strong associations, i.e. many reported SNPs at one
+    strong locus?)."""
     n = len(clumps)
-    fig, ax = plt.subplots(1, n + 1, figsize=(5.6 * (n + 1), 5.6), squeeze=False)
-    ax = ax[0]
+    ncol = int(np.ceil((n + 1) / 2)) if n > 3 else n + 1
+    nrow = int(np.ceil((n + 1) / ncol))
+    fig, ax = plt.subplots(nrow, ncol, figsize=(5.4 * ncol, 5.2 * nrow), squeeze=False)
+    ax = ax.ravel()
+    for a in ax[n + 1:]:
+        a.axis("off")
     prep = {}
     for c in clumps:
         b = bl[c][bl[c]["n_loci"] > 0].copy()
@@ -244,7 +249,7 @@ def fig4(bl, clumps, label, out, n_label=6):
         b["nlp"] = -np.log10(b["p"].clip(lower=1e-300))
         b["gwas_nlp"] = -np.log10(b["lead_p"].clip(lower=1e-300))
         prep[c] = b
-    c0, b = clumps[0], prep[clumps[0]]
+    b = prep[c0]
     R = len(bl[c0])
     a = ax[0]
     sc = a.scatter(b["lfc"], b["nlp"], c=np.minimum(b["gwas_nlp"], 100), cmap="viridis",
@@ -253,10 +258,13 @@ def fig4(bl, clumps, label, out, n_label=6):
     if len(sig):
         a.axhline(-np.log10(sig.max()), color=RED, ls="--", lw=0.8, label="BH q = 0.05")
     a.axhline(-np.log10(0.05 / R), color="black", ls=":", lw=0.8, label=f"Bonferroni ({R:,} blocks)")
+    aside = b[b["p"] < sig_p]
+    a.scatter(aside["lfc"], aside["nlp"], s=6 + 3 * aside["n_hits"].clip(upper=40), facecolors="none",
+              edgecolors=RED, lw=1.1, label=f"set aside: p < {sig_p:g} ({len(aside)} blocks)")
     for i, t in enumerate(b.sort_values("p").head(n_label).itertuples()):
         a.annotate(block_label(t, 16), (t.lfc, t.nlp), xytext=(6 if i % 2 == 0 else -6, 0), textcoords="offset points",
                    ha="left" if i % 2 == 0 else "right", va="center", fontsize=8)
-    a.set_xlabel("log2(observed / expected loci)")
+    a.set_xlabel("log2 fold enrichment (observed / expected loci)")
     a.set_ylabel("block -log10 p (Poisson, loci vs length)")
     a.set_title(f"Volcano, clump {c0 / 1000:g} kb ({len(b):,} blocks with >= 1 locus)")
     a.legend(frameon=False, fontsize=8, loc="lower right")
@@ -287,7 +295,8 @@ def main(argv=None):
     ap.add_argument("--label", default="height")
     ap.add_argument("--results", default=str(HERE / "results"), help="parent folder of <label>/")
     ap.add_argument("--plots", default=str(HERE / "plots"), help="parent folder; output in <plots>/<label>/")
-    ap.add_argument("--karyotype-clump", type=int, help="clump distance for figure 3 (default: the smallest)")
+    ap.add_argument("--main-clump", type=int,
+                    help="clump distance for figures 2-3 and the volcano (default: 47000 if run, else the smallest)")
     a = ap.parse_args(argv)
     res, out = Path(a.results) / a.label, Path(a.plots) / a.label
     if not res.exists():
@@ -298,11 +307,13 @@ def main(argv=None):
     n = int(summ["permutations"])
     log(f"plot_enrichment [{a.label}]: {res} -> {out}; clumps {clumps}, {n:,} null draws each (from the enrichment run)")
     st, dr, bl = load(res, a.label, clumps)
-    kc = a.karyotype_clump or clumps[0]
+    kc = a.main_clump or (47_000 if 47_000 in clumps else clumps[0])
+    if kc not in clumps:
+        sys.exit(f"--main-clump {kc} was not run; available: {clumps}")
     fig1(st, dr, clumps, a.label, n, out, {c: summ['by_clump'][str(c)]['step6']['loci'] for c in clumps})
-    fig2(st, dr, bl, clumps[0], a.label, n, out)
+    fig2(st, dr, bl, kc, a.label, n, out)
     fig3(bl[kc], kc, a.label, out)
-    fig4(bl, clumps, a.label, out)
+    fig4(bl, clumps, kc, float(summ.get("sig_p", 1e-3)), a.label, out)
     log("done")
     return 0
 

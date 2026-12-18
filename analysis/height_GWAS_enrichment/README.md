@@ -25,17 +25,35 @@ The plots only read these files and never redraw anything.
 ## Run
 
 ```bash
-# gene annotations (not tracked here; they live on prolm-cv-embeddings)
+cd analysis/height_GWAS_enrichment
+bash run_enrichment.sh                       # height: step 5 (cached), all 6 clump distances (~13 min), plots
+bash run_enrichment.sh bmi "body mass index" # another trait
+CHROMS=chr21 bash run_haplograph_lifts.sh    # haplograph test: step 1 + 2 on chr21, then graph_blocks.py
+bash run_haplograph_lifts.sh                 # all chromosomes
+python height_enrichment.py --test           # planted hits on real chr21/22 blocks, no network
+```
+
+Gene annotations (`data/block_genes_summary.tsv`) are not tracked; get them from `prolm-cv-embeddings`:
+
+```bash
 git fetch origin prolm-cv-embeddings && mkdir -p analysis/height_GWAS_enrichment/data
 git show origin/prolm-cv-embeddings:data/block_genes_summary.tsv > analysis/height_GWAS_enrichment/data/block_genes_summary.tsv
-
-cd part1_haplograph
-python 5_download_gwas.py --trait "^body height$" --label height     # ~75 MB catalog download, cached
-cd ../analysis/height_GWAS_enrichment
-python height_enrichment.py --gwas ../../part1_haplograph/haplograph/gwas/height.tsv | tee results/height.log  # ~6 min
-python plot_enrichment.py --label height                                  # needs matplotlib
-python height_enrichment.py --test        # planted hits on real chr21/22 blocks, no network
 ```
+
+Clump distances: 25, 47, 50, 100, 250 kb and 1 Mb (47 kb ≈ the median haploblock length, 48 kb;
+the mean is 74 kb). Blocks with Poisson p < `--sig-p` (default 0.01) are set aside in
+`<label>_clump<bp>_significant_blocks.tsv` and outlined in the volcano.
+
+### Haplograph (lift ≥ 5)
+
+`run_haplograph_lifts.sh` runs step 1 with `--edges lift5` (per chromosome: `nodes.csv.gz` and the
+dataset's pre-filtered `edges_lift_above_threshold.csv.gz`, no `edges.csv.gz` or haplotype files) and
+step 2 with `--lift individual --edges lift5 --min-lift 5 --no-split`. Lift = how much more often two
+haplotype clusters are carried by the same individuals than expected if independent (1 = chance).
+`graph_blocks.py` then labels every haploblock as not in graph / 1 cluster / isolated / linked
+(low, mid, high partner blocks), compares observed/expected GWAS loci across these (window bootstrap CI,
+p from rotating the labels along each chromosome), and checks where the set-aside blocks sit
+(`results/<label>/graph_<graph>/`, `plots/<label>/fig5_*`).
 
 Another trait: run step 5 with a new `--label` (e.g. `--trait "body mass index" --label bmi`), then
 the same two commands with `--gwas .../bmi.tsv` and `--label bmi`.
