@@ -1,0 +1,121 @@
+{
+ "cohort_n200": {
+  "n": 200,
+  "n_proteins": 7000,
+  "genome_raw_cols": 1363,
+  "pca20_var_explained_by_fold": {
+   "0": 0.3231401276944365,
+   "1": 0.3020197516003681,
+   "2": 0.3164975093335162,
+   "3": 0.3207257777685467,
+   "4": 0.30448520561298836
+  },
+  "module_size_range_by_fold": {
+   "0": [
+    38,
+    228
+   ],
+   "1": [
+    35,
+    304
+   ],
+   "2": [
+    36,
+    261
+   ],
+   "3": [
+    38,
+    261
+   ],
+   "4": [
+    39,
+    267
+   ]
+  },
+  "positives": {
+   "MOT1_A": 57,
+   "MOT1_B": 51,
+   "MOT2_A": 59,
+   "DOM": 126,
+   "SUB2": 24,
+   "NULL_INDEP_A": 52
+  },
+  "input_sha": {
+   "expression": "8691eb38f924d167",
+   "folds": "59d994aa72187c21"
+  }
+ },
+ "cohort_n100": {
+  "n": 100,
+  "n_proteins": 7000,
+  "genome_raw_cols": 1051,
+  "pca20_var_explained_by_fold": {
+   "0": 0.46091139177606794,
+   "1": 0.474531032508453,
+   "2": 0.4525080680888058,
+   "3": 0.46344046370833625,
+   "4": 0.4636092423898035
+  },
+  "module_size_range_by_fold": {
+   "0": [
+    71,
+    207
+   ],
+   "1": [
+    52,
+    192
+   ],
+   "2": [
+    69,
+    229
+   ],
+   "3": [
+    64,
+    200
+   ],
+   "4": [
+    89,
+    214
+   ]
+  },
+  "positives": {
+   "MOT1_A": 21,
+   "MOT1_B": 21,
+   "MOT2_A": 23,
+   "DOM": 61,
+   "NULL_INDEP_A": 28
+  },
+  "input_sha": {
+   "expression": "197b8e5eaed0fe12",
+   "folds": "11fc9a3f3199b7a4"
+  }
+ },
+ "settings": {
+  "K_TOP": 20,
+  "K_PCA": 20,
+  "K_MOD": 50,
+  "Cs": [
+   0.001,
+   0.0031622776601683794,
+   0.01,
+   0.03162277660168379,
+   0.1,
+   0.31622776601683794,
+   1.0,
+   3.1622776601683795,
+   10.0
+  ],
+  "seed": 20261214,
+  "n_perm": 200,
+  "classifier": "L2 logistic, C by inner stratified 5-fold CV AUROC on training patients",
+  "concat": "z-score each block on training patients, scale block by 1/sqrt(p) (except *_unweighted); S_ = mean of per-block models' logits, z-scored on training logits"
+ },
+ "versions": {
+  "python": "3.13.16",
+  "numpy": "2.5.4",
+  "pandas": "3.0.5",
+  "sklearn": "1.9.1"
+ },
+ "script_sha": "f8986ec7b98660ca",
+ "runtime_s": 355
+}

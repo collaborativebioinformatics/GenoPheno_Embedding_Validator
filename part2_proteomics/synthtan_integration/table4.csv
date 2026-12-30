@@ -1,0 +1,13 @@
+representation,arm,classifier,evaluation,MOT1_A,MOT1_B,MOT2_A,DOM,SUB2,NULL_INDEP_A,source
+Genome: raw node states,G_raw,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.74 ± 0.07,0.84 ± 0.05,0.82 ± 0.12,0.85 ± 0.07,0.67 ± 0.16,0.76 ± 0.19,results/summary_auroc.csv (cohort_n200)
+Genome: node2vec,G_node2vec,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.73 ± 0.11,0.81 ± 0.08,0.72 ± 0.10,0.92 ± 0.02,0.42 ± 0.16,0.56 ± 0.06,results/summary_auroc.csv (cohort_n200)
+Protein: ProLM,P_ProLM,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.52 ± 0.05,0.48 ± 0.15,0.58 ± 0.12,0.59 ± 0.07,0.60 ± 0.10,0.44 ± 0.05,results/summary_auroc.csv (cohort_n200)
+Protein: PCA (20),P_PCA20,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.56 ± 0.10,0.55 ± 0.13,0.58 ± 0.09,0.62 ± 0.07,0.49 ± 0.10,0.40 ± 0.02,results/summary_auroc.csv (cohort_n200)
+Protein: modules (50),P_modules50,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.54 ± 0.08,0.55 ± 0.11,0.56 ± 0.07,0.58 ± 0.10,0.56 ± 0.09,0.34 ± 0.08,results/summary_auroc.csv (cohort_n200)
+Protein: top 20 selected,P_top20,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.78 ± 0.04,0.76 ± 0.07,0.57 ± 0.11,0.54 ± 0.11,0.85 ± 0.04,0.43 ± 0.07,results/summary_auroc.csv (cohort_n200)
+node2vec + ProLM,F_node2vec+ProLM,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.73 ± 0.09,0.78 ± 0.10,0.71 ± 0.08,0.90 ± 0.03,0.57 ± 0.14,0.52 ± 0.07,results/summary_auroc.csv (cohort_n200)
+node2vec + PCA,F_node2vec+PCA20,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.74 ± 0.09,0.80 ± 0.06,0.71 ± 0.11,0.90 ± 0.04,0.42 ± 0.18,0.56 ± 0.05,results/summary_auroc.csv (cohort_n200)
+node2vec + top 20,F_node2vec+top20,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.79 ± 0.07,0.84 ± 0.04,0.65 ± 0.08,0.75 ± 0.04,0.83 ± 0.05,0.47 ± 0.10,results/summary_auroc.csv (cohort_n200)
+"node2vec, top 20 (score average)",S_node2vec|top20,L2 logistic regression,"mean ± sample SD of test AUROC, 5 outer folds",0.84 ± 0.08,0.86 ± 0.06,0.73 ± 0.09,0.80 ± 0.07,0.70 ± 0.12,0.48 ± 0.09,results/summary_auroc.csv (cohort_n200)
+SVM: ProLM,,SVM,"single split: trained on folds 0-3, tested on fold 4 (40 patients)",0.50,0.45,unreported,unreported,0.36,0.60,supplied by Adriaan; not reproduced here
+SVM: top 20,,SVM,"single split: trained on folds 0-3, tested on fold 4 (40 patients)",0.90,0.57,unreported,unreported,0.89,0.36,supplied by Adriaan; not reproduced here
