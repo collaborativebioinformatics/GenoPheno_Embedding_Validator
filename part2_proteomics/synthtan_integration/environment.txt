@@ -1,0 +1,8 @@
+# Environment used for the scoring run of December 14, 2026 and its reproduction (December 29, 2026).
+# A record of versions, not a solved lock file. Linux x86-64, CPU only, one BLAS thread.
+python=3.13.16
+numpy=2.5.4
+scipy=1.18.1
+pandas=3.0.5
+scikit-learn=1.9.1
+joblib=1.6.0
